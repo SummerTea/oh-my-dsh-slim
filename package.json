@@ -1,13 +1,13 @@
 {
   "name": "oh-my-dsh-slim",
-  "version": "0.8.10",
-  "description": "oh-my-opencode-slim-style specialist subagent delegation preset for DeepSeek Harness — a declarative agent preset with an orchestrator prompt and six specialist roles plus a three-seat council, background-first delegation, and JSON-driven per-role configuration.",
+  "version": "0.9.0",
+  "description": "oh-my-opencode-slim-style specialist subagent delegation preset for DeepSeek Harness — a declarative agent preset with an orchestrator prompt, five specialist roles (oracle, designer, fixer, explorer, fast-generic), preset-scoped skills with per-role allowlists, background-first delegation, and JSON-driven per-role configuration.",
   "license": "MIT",
   "type": "module",
   "main": "npm-package/lib/index.js",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ninipa/oh-my-dsh-slim.git"
+    "url": "git+https://github.com/SummerTea/oh-my-dsh-slim.git"
   },
   "keywords": [
     "deepseek",
@@ -56,6 +56,9 @@
     "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/dsh-sandbox": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/dsh-session": ">=0.2.0-rc.2 <0.3.0-0",
+    "@deepseek-ai/dsh-skill": ">=0.2.0-rc.2 <0.3.0-0",
+    "@deepseek-ai/dsh-skill-filesystem": ">=0.2.0-rc.2 <0.3.0-0",
+    "@deepseek-ai/dsh-tool-skill": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/dsh-tool-subagent": ">=0.2.0-rc.2 <0.3.0-0",
     "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0-0"
   },
@@ -76,6 +79,15 @@
       "optional": true
     },
     "@deepseek-ai/dsh-session": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-skill": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-skill-filesystem": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tool-skill": {
       "optional": true
     },
     "@deepseek-ai/dsh-tool-subagent": {

@@ -1,11 +1,11 @@
 // Opt-in real-role-row smoke: mount the production role row (not a stand-in),
-// call the tool it registers, and inspect the child it creates. This is the
-// zero-model version of the live path the real-model council test exercised.
+// call the tool it registers, and inspect the child it creates. This checks the
+// live delegation path end-to-end without spending model tokens:
 //
 //   * the wrapper intercepts the stock registration and prefixes the label
-//   * roleIdForAgent resolves the seat from that label
-//   * role-composition applies the councillor persona and the read/glob/grep
-//     ceiling to the child
+//   * roleIdForAgent resolves the role from that label
+//   * role-composition applies the fast-generic persona and denies edit/write/skill
+//     on the child
 //
 // Usage:
 //   DSH_HOST_ANCHOR=<installed host bin.js> node --expose-internals test/real-role-row-smoke.cjs
@@ -40,7 +40,7 @@ const log = (...args) => console.log('[real-role]', ...args);
 
 const CONFIG_PATH = path.join(temporary, 'config.json');
 process.env.OH_MY_DSH_SLIM_CONFIG = CONFIG_PATH;
-fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'councillor-alpha': { enabled: true }, 'councillor-beta': { enabled: true } } }));
+fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'fast-generic': { enabled: true } } }));
 
 (async () => {
   let ctx;
@@ -91,7 +91,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'councillor-alpha': { en
     });
     await ctx.plugin(composition);
     await ctx.plugin(roles, {
-      definition: { roleId: 'councillor-alpha', toolName: 'subagent_councillor_alpha' },
+      definition: { roleId: 'fast-generic', toolName: 'subagent_fast_generic' },
       provider: 'spawn',
       backgroundMode: 'continuable',
       maxDepth: 1,
@@ -104,7 +104,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'councillor-alpha': { en
       // 0.2.2 fixes the model selection before prompt assembly; give the
       // fixture a route so the child inherits one through the parent header.
       parent.options = { ...parent.options, provider: 'fixture', model: 'fixture-model' };
-        const tool = c.tools.get('subagent_councillor_alpha', scope.scopeOf(parent.ctx));
+        const tool = c.tools.get('subagent_fast_generic', scope.scopeOf(parent.ctx));
         assert.ok(tool, 'the production role row registered its tool');
         const result = await tool.execute({ description: 'real role row probe', prompt: 'smoke' }, { agent: parent, signal: new AbortController().signal });
         log('tool result', JSON.stringify(result).slice(0, 200));
@@ -112,16 +112,17 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'councillor-alpha': { en
         const [childId] = [...created.keys()];
         assert.ok(childId, 'the tool created a child');
         const child = created.get(childId);
-        assert.equal(child.role, 'councillor-alpha', 'roleIdForAgent resolves the seat from the wrapper label');
-        assert.equal(child.label, 'councillor-alpha · real role row probe', 'the wrapper prefixes the label');
+        assert.equal(child.role, 'fast-generic', 'roleIdForAgent resolves fast-generic from the wrapper label');
+        assert.equal(child.label, 'fast-generic · real role row probe', 'the wrapper prefixes the label');
         const assembly = assemblies.find((entry) => entry.id === childId && entry.isChild);
         assert.ok(assembly, 'the child assembled its first prompt');
-        assert.match(assembly.text, /You are a councillor in a multi-model council/, 'the seat persona reaches the child');
-        for (const name of ['read', 'glob', 'grep']) assert.ok(assembly.tools.includes(name), 'seat keeps ' + name);
-        for (const name of ['edit', 'write', 'bash', 'pwsh', 'web_search', 'web_fetch', 'skill', 'todo_write', 'ask_user_question', 'present']) {
-          assert.ok(!assembly.tools.includes(name), 'seat must not have ' + name + ': ' + JSON.stringify(assembly.tools));
+        assert.match(assembly.text, /You are a fast generic execution agent for routine mechanical command work/, 'the fast-generic persona reaches the child');
+        const shellTool = process.platform === 'win32' ? 'pwsh' : 'bash';
+        for (const name of ['read', 'glob', 'grep', shellTool]) assert.ok(assembly.tools.includes(name), 'fast-generic keeps ' + name);
+        for (const name of ['edit', 'write', 'skill', 'job_kill', 'job_list', 'job_output', 'todo_write', 'ask_user_question']) {
+          assert.ok(!assembly.tools.includes(name), 'fast-generic must not have ' + name + ': ' + JSON.stringify(assembly.tools));
         }
-        assert.ok(!assembly.tools.some((name) => name.startsWith('subagent_')), 'seat cannot delegate');
+        assert.ok(!assembly.tools.some((name) => name.startsWith('subagent_')), 'fast-generic cannot delegate: ' + JSON.stringify(assembly.tools));
         log('REAL_ROLE_ROW_SMOKE_PASS', JSON.stringify({ tools: assembly.tools.length, label: child.label }));
       } catch (error) {
         console.error('[real-role] FAILED', error);

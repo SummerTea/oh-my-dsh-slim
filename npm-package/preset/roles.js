@@ -34,6 +34,7 @@
 import { hostImport } from './bridge.js';
 import { patchRoleTool, patchRoleSection } from './role-wording.js';
 import { loadConfig, roleDefaults, bindProfileContext } from './config.js';
+import { roleHasSkills } from './role-skills.js';
 
 /** Cordis plugin name. */
 export const name = 'omds-role-subagent';
@@ -61,72 +62,31 @@ export const ROLE_TABLE = Object.freeze({
     roleId: 'oracle',
     toolName: 'subagent_oracle',
     title: 'oracle',
-    description: "Strategic technical advisor. Use for architecture decisions, complex debugging, code review, simplification, and engineering guidance.",
+    description: 'Escalate major architecture, high-risk trade-offs, simplification, or debugging after two failed fixes. Not for routine verification.',
   }),
   designer: Object.freeze({
     roleId: 'designer',
     toolName: 'subagent_designer',
     title: 'designer',
-    description: "UI/UX design, review, and implementation. Use for styling, responsive design, component architecture and visual polish.",
+    description: 'Delegate all UI/UX: layout, hierarchy, motion, styling and responsive behavior. Review user-facing copy separately without changing visuals.',
   }),
   fixer: Object.freeze({
     roleId: 'fixer',
     toolName: 'subagent_fixer',
     title: 'fixer',
-    description: "Fast implementation specialist. Receives complete context and task spec, executes code changes efficiently.",
+    description: 'Use for bounded multi-file or mechanical edits. Not for investigation, design judgment, small clear fixes, or context-heavy writing.',
   }),
   explorer: Object.freeze({
     roleId: 'explorer',
     toolName: 'subagent_explorer',
     title: 'explorer',
-    description: "Fast codebase search and pattern matching. Use for finding files, locating code patterns, and answering 'where is X?' questions.",
+    description: 'Read-only codebase recon, parallel searches, official docs, current APIs and tricky bugs (web_search/web_fetch). Do known-file reads and use facts already in context directly.',
   }),
-  librarian: Object.freeze({
-    roleId: 'librarian',
-    toolName: 'subagent_librarian',
-    title: 'librarian',
-    description: "External documentation and library research. Use for official docs lookup, GitHub examples, and understanding library internals.",
-  }),
-  observer: Object.freeze({
-    roleId: 'observer',
-    toolName: 'subagent_observer',
-    title: 'observer',
-    description: "Visual analysis. Use for interpreting images, screenshots, and diagrams - extracts structured observations without loading raw files into main context. Requires a vision-capable model.",
-  }),
-  'councillor-alpha': Object.freeze({
-    roleId: 'councillor-alpha',
-    toolName: 'subagent_councillor_alpha',
-    title: 'councillor-alpha',
-    seatName: 'alpha',
-    // Permission ceiling: the user may narrow this list but never widen it.
-    // role-composition normalizes it against the child's restrictableNames.
-    fixedAllow: Object.freeze(['read', 'glob', 'grep']),
-    description: "Read-only council seat alpha. Independently analyses the same question for a multi-model council; cannot write files, run shell commands, browse the network, or delegate.",
-  }),
-  'councillor-beta': Object.freeze({
-    roleId: 'councillor-beta',
-    toolName: 'subagent_councillor_beta',
-    title: 'councillor-beta',
-    seatName: 'beta',
-    fixedAllow: Object.freeze(['read', 'glob', 'grep']),
-    description: "Read-only council seat beta. Independently analyses the same question for a multi-model council; cannot write files, run shell commands, browse the network, or delegate.",
-  }),
-  'councillor-gamma': Object.freeze({
-    roleId: 'councillor-gamma',
-    toolName: 'subagent_councillor_gamma',
-    title: 'councillor-gamma',
-    seatName: 'gamma',
-    fixedAllow: Object.freeze(['read', 'glob', 'grep']),
-    description: "Read-only council seat gamma. Independently analyses the same question for a multi-model council; cannot write files, run shell commands, browse the network, or delegate.",
-  }),
-  council: Object.freeze({
-    roleId: 'council',
-    toolName: 'subagent_council',
-    title: 'council',
-    seatName: 'council',
-    // Tool-less by construction: any user tools/deny configuration is ignored.
-    synthesisOnly: true,
-    description: "Council synthesizer. Receives the original question and the raw councillor replies and produces one structured council report. It has no tools and does not dispatch councillors.",
+  'fast-generic': Object.freeze({
+    roleId: 'fast-generic',
+    toolName: 'subagent_fast_generic',
+    title: 'fast-generic',
+    description: 'Routine mechanical command work: git status/diff/log recon, commits, pushes, and no-edit validation (lint, typecheck, tests, builds). Do not use for code edits, design, architecture, or destructive git history operations.',
   }),
 });
 
@@ -159,11 +119,8 @@ export function roleIds() {
  * implementations would eventually diverge, and the diverging path would be a
  * permission boundary.
  *
- * Precedence: a synthesis-only role is always `{ allow: [] }`; a role with a
- * `fixedAllow` ceiling can only be narrowed by the user's `tools` list and the
- * row `definition.allow` (intersection), never widened; other roles keep the
- * historical behavior (user `tools` replaces, row allow is the fallback).
- * `deny` is the union of row and user lists and always wins.
+ * `deny` is the union of row and user lists, plus `'skill'` automatically when
+ * the role has no granted skills (`!roleHasSkills(roleConfig.skills)`).
  *
  * @param roleId - a ROLE_TABLE key.
  * @param roleConfig - one merged role entry from the effective configuration.
@@ -171,21 +128,16 @@ export function roleIds() {
  * @returns { allow?, deny? }, or undefined when the role is unrestricted.
  */
 export function effectiveRoleFilter(roleId, roleConfig = {}, definition = {}) {
-  const row = ROLE_TABLE[roleId] ?? {};
-  if (row.synthesisOnly === true) return { allow: [] };
+  void roleId;
   const arrayOf = (value) => (Array.isArray(value) && value.length > 0 ? value : undefined);
   const userAllow = arrayOf(roleConfig.tools);
   const rowAllow = arrayOf(definition.allow);
-  let allow;
-  if (Array.isArray(row.fixedAllow)) {
-    allow = row.fixedAllow.filter((name) =>
-      (userAllow === undefined || userAllow.includes(name)) && (rowAllow === undefined || rowAllow.includes(name)));
-  } else {
-    allow = userAllow ?? rowAllow;
-  }
+  const allow = userAllow ?? rowAllow;
+  const autoDenySkill = !roleHasSkills(roleConfig.skills) ? ['skill'] : [];
   const deny = [...new Set([
     ...(Array.isArray(definition.deny) ? definition.deny : []),
     ...(Array.isArray(roleConfig.deny) ? roleConfig.deny : []),
+    ...autoDenySkill,
   ])];
   if (allow === undefined && deny.length === 0) return undefined;
   return {
@@ -425,6 +377,7 @@ export function resolveRole(config, ctx) {
     agentOptions,
     toolFilter,
     mcps: roleConfig.mcps ?? [],
+    skills: roleConfig.skills ?? [],
     stock: stockConfig(config, { agentOptions, persona, toolFilter, toolName }),
     config,
   };

@@ -25,9 +25,9 @@ function fixture(t, { delay, fail, hostVersion } = {}) {
   }
   const writeConfig = (command = 'not-executed') => writeFileSync(path, JSON.stringify({
     preset: 'legacy', mcpServers: {
-      context7: { transport: 'streamable-http', url: 'https://not-contacted.invalid', headers: { token: 'test' } },
-      gh_grep: { transport: 'stdio', command, args: [], env: { TEST: '1' } },
-    }, presets: { legacy: { librarian: { mcps: ['context7', 'gh_grep'] } } },
+      docs_mcp: { transport: 'streamable-http', url: 'https://not-contacted.invalid', headers: { token: 'test' } },
+      code_mcp: { transport: 'stdio', command, args: [], env: { TEST: '1' } },
+    }, presets: { legacy: { explorer: { mcps: ['docs_mcp', 'code_mcp'] } } },
   }));
   writeConfig();
   t.after(() => {
@@ -48,7 +48,7 @@ function fixture(t, { delay, fail, hostVersion } = {}) {
     on(event, fn) { handlers.set(event, fn); },
   };
   const modern = waitsBeforeStep(ctx);
-  function agent(role = 'librarian', mode = 'continuable', parent = composition) {
+  function agent(role = 'explorer', mode = 'continuable', parent = composition) {
     const listeners = new Map(), visible = new Set();
     const a = { id: 'agent-' + agents.length, options: {}, session: { events: role ? [{ type: 'subagent/descriptor', data: { mode, persona: 'oh-my-dsh-slim-role:' + role + '.' } }] : [] } };
     a.ctx = {
@@ -89,7 +89,7 @@ function fixture(t, { delay, fail, hostVersion } = {}) {
 test('native services and legacy client config remain unchanged', () => {
   assert.deepEqual(inject, ['loader', 'agents', 'tools']);
   assert.equal(MCP_WAIT_TIMEOUT_MS, 20000);
-  assert.deepEqual(serverConfig('context7', { transport: 'stdio', command: 'local' }), { transport: 'stdio', command: 'local', serverName: 'context7' });
+  assert.deepEqual(serverConfig('docs_mcp', { transport: 'stdio', command: 'local' }), { transport: 'stdio', command: 'local', serverName: 'docs_mcp' });
 });
 
 test('continuable eligibility excludes one-shot, unknown and inherited descriptors', () => {
@@ -100,13 +100,13 @@ test('continuable eligibility excludes one-shot, unknown and inherited descripto
   assert.equal(isContinuableAgent({}), false);
 });
 
-test('only exact continuable librarian scope mounts MCP and first snapshot refreshes', async (t) => {
+test('only exact continuable explorer scope mounts MCP and first snapshot refreshes', async (t) => {
   const f = fixture(t);
-  const main = f.agent(null), oracle = f.agent('oracle'), foreground = f.agent('librarian', 'one-shot');
-  const child = f.agent(); f.agent('librarian', 'continuable', f.foreign);
+  const main = f.agent(null), oracle = f.agent('oracle'), foreground = f.agent('explorer', 'one-shot');
+  const child = f.agent(); f.agent('explorer', 'continuable', f.foreign);
   await apply(f.ctx);
   const assembly = await child.assemble();
-  assert.deepEqual(assembly.tools.map((x) => x.name), ['mcp__context7__lookup', 'mcp__gh_grep__lookup']);
+  assert.deepEqual(assembly.tools.map((x) => x.name), ['mcp__docs_mcp__lookup', 'mcp__code_mcp__lookup']);
   assert.equal(f.mounted.length, 2);
   assert.ok(f.mounted.every((x) => x.agent === child));
   assert.equal(main.visible.size + oracle.visible.size + foreground.visible.size, 0);
@@ -123,12 +123,12 @@ test('only exact continuable librarian scope mounts MCP and first snapshot refre
 });
 
 test('startup failure is open and preserves successful earlier server', async (t) => {
-  const f = fixture(t, { fail: 'gh_grep' });
+  const f = fixture(t, { fail: 'code_mcp' });
   await apply(f.ctx);
   const child = f.agent();
   await f.emit('agent/created', { agent: child });
   const assembly = await child.assemble();
-  assert.deepEqual(assembly.tools.map((x) => x.name), ['mcp__context7__lookup']);
+  assert.deepEqual(assembly.tools.map((x) => x.name), ['mcp__docs_mcp__lookup']);
   assert.equal(f.warnings.length, 1);
   assert.equal((await child.assemble()).tools.length, 1);
   assert.ok(f.mounted.every((x) => x.disposed === 0));
@@ -197,10 +197,10 @@ test('0.2.2 host waits at agent/created and never touches the assembly payload',
   // The serial creation listener is the pre-step hook: when it settles, the
   // native MCP tools are already registered in the Agent's tool runtime.
   await f.emit('agent/created', { agent: child });
-  assert.deepEqual([...child.visible], ['mcp__context7__lookup', 'mcp__gh_grep__lookup']);
+  assert.deepEqual([...child.visible], ['mcp__docs_mcp__lookup', 'mcp__code_mcp__lookup']);
   assert.equal(child.listeners.size, 0, 'no assembly-waterfall listener on the provider-owned host');
   const assembly = await child.assemble();
-  assert.deepEqual(assembly.tools.map((x) => x.name), ['mcp__context7__lookup', 'mcp__gh_grep__lookup']);
+  assert.deepEqual(assembly.tools.map((x) => x.name), ['mcp__docs_mcp__lookup', 'mcp__code_mcp__lookup']);
   assert.equal(f.warnings.length, 0);
   await f.dispose();
 });
@@ -220,6 +220,6 @@ test('0.2.2 creation wait keeps the 20-second bound and stays failure-open', asy
   delay.resolve(); await flush();
   await creation;
   assert.deepEqual((await child.assemble()).tools.map((x) => x.name),
-    ['mcp__context7__lookup', 'mcp__gh_grep__lookup'], 'late registration reaches later steps');
+    ['mcp__docs_mcp__lookup', 'mcp__code_mcp__lookup'], 'late registration reaches later steps');
   await f.dispose();
 });

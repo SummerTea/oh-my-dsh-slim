@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateConfigDocument } from '../npm-package/preset/config.js';
+import { validateConfigDocument, TOOL_NAMES } from '../npm-package/preset/config.js';
 
 const clientPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'npm-package', 'client', 'client.js');
 const source = readFileSync(clientPath, 'utf8');
@@ -96,7 +96,7 @@ check(source.includes("effortBad ? React.createElement('option', { value: '', di
 check(source.includes("t('effortMismatch').replace('{effort}', String(role.effort))"),
   'the error line names the level the configuration still holds');
 // The save gate is a pure decision so it can be asserted directly: a disabled
-// role must never gate the card (observer ships disabled with effort "high").
+// role must never gate the card.
 const gateRole = (patch) => ({ enabled: true, provider: 'third-party', model: 'v4-flash', effort: 'max', ...patch });
 check(typeof card.effortGatesSave === 'function', 'effortGatesSave exported for tests');
 check(card.effortGatesSave(gateRole({}), thirdParty) === true,
@@ -181,7 +181,6 @@ console.log('\n[planUserOps]');
 // inherit the session model); this base exists to exercise the planner's
 // set/unset mechanics against a base that does carry one.
 const roleDefaults = (provider, model, effort) => ({ enabled: true, provider, model, effort });
-const seatDefaults = () => ({ enabled: false, tools: ['read', 'glob', 'grep'], mcps: [] });
 const BASE = {
   preset: 'p',
   presets: {
@@ -190,12 +189,7 @@ const BASE = {
       designer: roleDefaults('prov', 'm1', 'high'),
       fixer: roleDefaults('prov', 'm1', 'high'),
       explorer: roleDefaults('prov', 'm1', 'low'),
-      librarian: roleDefaults('prov', 'm1', 'high'),
-      observer: roleDefaults('prov', 'm1', 'high'),
-      'councillor-alpha': seatDefaults(),
-      'councillor-beta': seatDefaults(),
-      'councillor-gamma': seatDefaults(),
-      council: { enabled: false, mcps: [] },
+      'fast-generic': roleDefaults('prov', 'm1', 'low'),
     },
   },
   advanced: { roles: {} },
@@ -262,13 +256,13 @@ console.log('\n[buildDraft]');
 {
   const value = {
     preset: 'p',
-    presets: { p: { oracle: { enabled: false, provider: 'x', model: 'y', effort: 'low' }, observer: {} } },
+    presets: { p: { oracle: { enabled: false, provider: 'x', model: 'y', effort: 'low' }, 'fast-generic': {} } },
     advanced: { roles: { fixer: { maxTokens: 5 } } },
   };
   const draft = card.buildDraft(value, value.advanced);
   check(draft.preset === 'p', 'preset name carried');
   check(draft.roles.oracle.enabled === false && draft.roles.oracle.model === 'y', 'preset-layer fields surfaced');
-  check(draft.roles.observer.enabled === true, 'without a base, a missing role still defaults enabled');
+  check(draft.roles['fast-generic'].enabled === true, 'without a base, a missing role still defaults enabled');
   check(draft.roles.fixer.maxTokens === 5 && draft.roles.oracle.maxTokens === undefined, 'advanced layer surfaced per role');
 
   // Upgrade safety: a settings document written before a role existed must
@@ -288,101 +282,59 @@ console.log('\n[buildDraft]');
     'a partial role entry inherits provider/model/effort field by field');
 }
 
-console.log('\n[council card]');
+console.log('\n[five-role roster + skills + personaAppend]');
 {
-  check(source.includes('const COUNCILLOR_ROLE_IDS = [\'councillor-alpha\', \'councillor-beta\', \'councillor-gamma\'];'), 'seat roster declared once');
-  check(source.includes("const ROLE_IDS = [...UPSTREAM_ROLE_IDS, ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];"), 'role roster composes the council family');
-  check(source.includes('councilGroup') && source.includes('councilNeedsSeats') && source.includes('councilSameModel'),
-    'council group and warnings are part of the card bundle');
-  check(source.includes('councilInheritedModels'), 'the inherited-model warning is part of the card bundle');
-  check(source.includes("UPSTREAM_ROLE_IDS.filter((roleId) => roleId !== 'observer')")
-    && source.includes('const roleRows = [...upstreamRows, councilGroup, observerRow];'),
-    'the Council group sits between librarian and the parked observer row');
-  check(typeof card.councilWarningKeys === 'function', 'warning derivation is exported for tests');
+  check(card.ROLE_IDS.join(',') === 'oracle,designer,fixer,explorer,fast-generic',
+    'client roster exports all five v3.0.9 + fast-generic roles');
+  check(source.includes('roleFastGeneric') && source.includes('skillsLabel') && source.includes('skillsHint') && source.includes('invalidSkills'),
+    'card includes fast-generic copy and skills allowlist controls');
+  check(!source.includes('COUNCILLOR_ROLE_IDS') && !source.includes('COUNCIL_ROLE_ID') && typeof card.councilWarningKeys !== 'function',
+    'council helpers and warnings are removed from the client bundle');
 
-  const warnDraft = (seats) => ({ preset: 'p', roles: Object.fromEntries(
-    [...['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer', 'council'].map((id) => [id, { enabled: id === 'council' ? false : true }]),
-     ...Object.entries(seats)]) });
-  check(card.councilWarningKeys(warnDraft({ 'councillor-alpha': { enabled: true } })).join(',') === 'councilNeedsSeats',
-    'one seat warns that a council needs two');
-  check(card.councilWarningKeys(warnDraft({ 'councillor-alpha': { enabled: true }, 'councillor-beta': { enabled: true } })).join(',') === 'councilInheritedModels',
-    'two seats with inherited models warn about the repeat sample');
-  check(card.councilWarningKeys(warnDraft({
-    'councillor-alpha': { enabled: true, provider: 'a', model: 'm1' },
-    'councillor-beta': { enabled: true, provider: 'b', model: 'm2' },
-  })).length === 0, 'distinct explicit models warn about nothing');
-  check(card.councilWarningKeys(warnDraft({
-    'councillor-alpha': { enabled: true, provider: 'a', model: 'm1' },
-    'councillor-beta': { enabled: true, provider: 'a', model: 'm1' },
-  })).join(',') === 'councilSameModel', 'identical explicit models warn about the repeat sample');
-  check(card.councilWarningKeys(warnDraft({
-    'councillor-alpha': { enabled: true, provider: 'a', model: 'm1' },
-    'councillor-beta': { enabled: true },
-  })).join(',') === 'councilInheritedModels', 'a mixed set still warns about the inherited seat');
+  check(card.parseSkillsInput('simplify, codemap  simplify').join(',') === 'simplify,codemap',
+    'parseSkillsInput splits comma/whitespace lists and deduplicates preserving order');
+  check(card.formatSkillsInput(['simplify', 'codemap']) === 'simplify, codemap' && card.formatSkillsInput([]) === '',
+    'formatSkillsInput renders human-editable comma-separated skill lists');
+  check(card.skillsInputInvalid('simplify, *, !deepwork') === false && card.skillsInputInvalid('Bad_Skill') === true,
+    'skillsInputInvalid accepts valid grants/exclusions and rejects malformed skill names');
 
-  // "Repeat sample" needs identical models AND identical seat prompts: three
-  // seats on one model with three different prompts differ in angle, so the
-  // plain warning overstated the case (and fired on every default config once
-  // roles began inheriting the session model).
-  const distinctSeats = {
-    'councillor-alpha': { enabled: true, personaAppend: '发布工程与回滚风险' },
-    'councillor-beta': { enabled: true, personaAppend: '产品价值与用户预期' },
-    'councillor-gamma': { enabled: true, personaAppend: '正确性与安全边界' },
-  };
-  check(card.councilWarningKeys(warnDraft(distinctSeats)).join(',') === 'councilInheritedModelsDistinct',
-    'distinct seat prompts downgrade the inherited-model warning');
-  check(card.councilWarningKeys(warnDraft({
-    ...distinctSeats,
-    'councillor-alpha': { ...distinctSeats['councillor-alpha'], provider: 'a', model: 'm1' },
-    'councillor-beta': { ...distinctSeats['councillor-beta'], provider: 'a', model: 'm1' },
-    'councillor-gamma': { ...distinctSeats['councillor-gamma'], provider: 'a', model: 'm1' },
-  })).join(',') === 'councilSameModelDistinct', 'distinct seat prompts downgrade the same-model warning');
-  check(card.councilWarningKeys(warnDraft({
-    ...distinctSeats,
-    'councillor-beta': { ...distinctSeats['councillor-beta'], personaAppend: '发布工程与回滚风险' },
-  })).join(',') === 'councilInheritedModels', 'a duplicated seat prompt keeps the plain warning');
-  check(card.councilWarningKeys(warnDraft({
-    ...distinctSeats,
-    'councillor-gamma': { ...distinctSeats['councillor-gamma'], personaAppend: '   ' },
-  })).join(',') === 'councilInheritedModels', 'a blank seat prompt keeps the plain warning');
-  check(source.includes("councilInheritedModelsDistinct: '有席位未配置模型") && source.includes('councilSameModelDistinct:'),
-    'the downgraded warnings are localized');
-  check(source.includes('personaAppend') && source.includes('textarea'), 'seat prompt input is part of the card bundle');
-  check(source.includes('DERIVED_ENABLED_ROLES'), 'derived-enabled roles are declared');
+  // Per-role skills persist under presets.<preset>.<roleId>.skills and unset when matching base.
+  const withSkills = card.buildDraft(effective({}), effective({}).advanced, BASE);
+  withSkills.roles.oracle.skills = 'simplify, codemap';
+  const skillOps = card.planUserOps(BASE, {}, withSkills);
+  check(skillOps.length === 1 && skillOps[0].op === 'set'
+    && skillOps[0].path.join('.') === 'presets.p.oracle.skills'
+    && skillOps[0].value.join(',') === 'simplify,codemap',
+    `role skills plan one preset write (${JSON.stringify(skillOps)})`);
+  const skillDoc = card.draftToConfig(withSkills, {}, BASE);
+  check(skillDoc.presets.p.oracle.skills.join(',') === 'simplify,codemap',
+    'role skills serialize into the profile document');
+  const clearedSkills = card.buildDraft(effective({}), effective({}).advanced, BASE);
+  clearedSkills.roles.oracle.skills = '';
+  const clearSkillOps = card.planUserOps(BASE, { presets: { p: { oracle: { skills: ['simplify', 'codemap'] } } } }, clearedSkills);
+  check(clearSkillOps.some(op => op.op === 'unset' && op.path.join('.') === 'presets.p.oracle.skills'),
+    'restoring empty skills against base unsets the user override');
 
-  const clean = card.buildDraft(effective({}), effective({}).advanced, BASE);
-  check(clean.roles['councillor-alpha'].enabled === false && clean.roles.council.enabled === false,
-    'shipped council roles render disabled');
-
-  // A seat prompt persists on the advanced layer.
+  // Role personaAppend persists on the advanced layer.
   const withPrompt = card.buildDraft(effective({}), effective({}).advanced, BASE);
-  withPrompt.roles['councillor-alpha'].personaAppend = 'Focus on failure recovery.';
+  withPrompt.roles.oracle.personaAppend = 'Focus on failure recovery.';
   const promptOps = card.planUserOps(BASE, {}, withPrompt);
   check(promptOps.length === 1 && promptOps[0].op === 'set'
-    && promptOps[0].path.join('.') === 'advanced.roles.councillor-alpha.personaAppend'
-    && promptOps[0].value === 'Focus on failure recovery.', `seat prompt plans one advanced write (${JSON.stringify(promptOps)})`);
+    && promptOps[0].path.join('.') === 'advanced.roles.oracle.personaAppend'
+    && promptOps[0].value === 'Focus on failure recovery.', `role prompt plans one advanced write (${JSON.stringify(promptOps)})`);
   const promptDoc = card.draftToConfig(withPrompt, {}, BASE);
-  check(promptDoc.advanced.roles['councillor-alpha'].personaAppend === 'Focus on failure recovery.',
-    'seat prompt serializes into the profile document');
-  const cleared = card.buildDraft(effective({ advanced: { roles: { 'councillor-alpha': { personaAppend: 'old' } } } }), undefined, BASE);
-  cleared.roles['councillor-alpha'].personaAppend = undefined;
-  const clearedOps = card.planUserOps(BASE, { advanced: { roles: { 'councillor-alpha': { personaAppend: 'old' } } } }, cleared);
-  check(clearedOps.some(op => op.op === 'unset' && op.path.join('.') === 'advanced.roles.councillor-alpha.personaAppend'),
-    'clearing a seat prompt plans an unset');
-
-  // Enabling seats must never persist the derived synthesizer bit.
-  const seatsOn = card.buildDraft(effective({}), effective({}).advanced, BASE);
-  seatsOn.roles['councillor-alpha'].enabled = true;
-  seatsOn.roles['councillor-beta'].enabled = true;
-  seatsOn.roles.council.enabled = true;
-  const seatOps = card.planUserOps(BASE, {}, seatsOn);
-  check(!seatOps.some(op => op.path.join('.') === 'presets.p.council.enabled'), 'the derived synthesizer bit is never written');
-  check(seatOps.some(op => op.path.join('.') === 'presets.p.councillor-alpha.enabled' && op.value === true), 'seat toggles are written');
+  check(promptDoc.advanced.roles.oracle.personaAppend === 'Focus on failure recovery.',
+    'role prompt serializes into the profile document');
+  const cleared = card.buildDraft(effective({ advanced: { roles: { oracle: { personaAppend: 'old' } } } }), undefined, BASE);
+  cleared.roles.oracle.personaAppend = undefined;
+  const clearedOps = card.planUserOps(BASE, { advanced: { roles: { oracle: { personaAppend: 'old' } } } }, cleared);
+  check(clearedOps.some(op => op.op === 'unset' && op.path.join('.') === 'advanced.roles.oracle.personaAppend'),
+    'clearing a role prompt plans an unset');
 
   // A prompt with an unregistered variable is rejected by validation.
   let rejected = false;
-  try { validateConfigDocument({ roles: { 'councillor-alpha': { personaAppend: '{{model}}' } } }); } catch { rejected = true; }
-  check(rejected, 'the host-side validation also rejects {{...}} in a seat prompt');
+  try { validateConfigDocument({ roles: { oracle: { personaAppend: '{{model}}' } } }); } catch { rejected = true; }
+  check(rejected, 'host-side validation also rejects {{...}} in role personaAppend');
 }
 
 // -------------------------------------------------------------- profiles
@@ -433,7 +385,7 @@ console.log('\n[mergeProfileConfig]');
   const BASE = {
     preset: 'p',
     presets: { p: { oracle: { enabled: true, provider: 'prov', model: 'm1', effort: 'high' }, fixer: { enabled: true, provider: 'prov', model: 'm1' } } },
-    mcpServers: { context7: { transport: 'streamable-http', url: 'https://x' } },
+    mcpServers: { custom_mcp: { transport: 'streamable-http', url: 'https://x' } },
     advanced: { roles: { oracle: { maxTokens: 100 } } },
   };
   const doc = { preset: 'p', roles: { oracle: { model: 'm2', effort: 'max' } }, advanced: { roles: { oracle: { temperature: 0.5 } } } };
@@ -441,7 +393,7 @@ console.log('\n[mergeProfileConfig]');
   check(merged.presets.p.oracle.model === 'm2' && merged.presets.p.oracle.provider === 'prov', 'compact role override merges over the base role');
   check(merged.presets.p.fixer.model === 'm1' && merged.presets.p.fixer.enabled === true, 'untouched role keeps the base');
   check(merged.advanced.roles.oracle.maxTokens === 100 && merged.advanced.roles.oracle.temperature === 0.5, 'advanced layer merges over the base advanced');
-  check(merged.webFetch === undefined && merged.mcpServers.context7.url === 'https://x', 'merge drops the legacy webFetch key and keeps mcpServers');
+  check(merged.webFetch === undefined && merged.mcpServers.custom_mcp.url === 'https://x', 'merge drops the legacy webFetch key and keeps mcpServers');
 
   const legacy = card.mergeProfileConfig(BASE, { preset: 'p', presets: { p: { oracle: { model: 'm3' } } } });
   check(legacy.presets.p.oracle.model === 'm3', 'legacy presets-map shape merges too');
@@ -737,7 +689,7 @@ console.log('\n[model-scoped effort options (flash+medium regression)]');
   const pinnedPatch = card.roleModelPatch('p', 'm');
   check(pinnedPatch.provider === 'p' && pinnedPatch.model === 'm' && !('effort' in pinnedPatch),
     'picking a concrete model leaves the effort alone');
-  check(source.includes('disabled: locked || !routed') && source.includes("t('maxTokensFollowHint')"),
+  check(source.includes('disabled: !routed') && source.includes("t('maxTokensFollowHint')"),
     'the output cap is inert and explained while the model is inherited');
   check(source.includes("t('maxTokensEmptyHint')"),
     'a pinned role with an empty cap explains that the model default applies');
@@ -885,16 +837,16 @@ console.log('\n[advanced layout]');
 {
   check(source.includes("flex: grow ? '1 1 160px' : '0 0 auto'"),
     'a field can opt out of the horizontal flex sizing');
-  const at = source.indexOf('COUNCIL_ROLE_IDS.includes(roleId) ? React.createElement(Field');
-  const block = at < 0 ? '' : source.slice(at, at + 1000);
+  const skillsAt = source.indexOf("React.createElement(Field, { label: t('skillsLabel')");
+  const skillsBlock = skillsAt < 0 ? '' : source.slice(skillsAt, skillsAt + 300);
+  check(skillsBlock.includes('grow: false'),
+    'the skills allowlist field sits in a column without reserving a 160px row');
+  const at = source.indexOf("React.createElement(Field, { label: t('personaAppend')");
+  const block = at < 0 ? '' : source.slice(at, at + 700);
   check(block.includes('grow: false'),
-    'the seat prompt sits in a column, so it no longer reserves a 160px row');
+    'the persona append field sits in a column, so it no longer reserves a 160px row');
   check(block.includes("boxSizing: 'border-box'") && block.includes("height: 'auto'"),
     'the textarea overrides the single-line height and the content-box width');
-  check(source.includes("t(roleId === COUNCIL_ROLE_ID ? 'councilPrompt' : 'personaAppend')"),
-    'the synthesizer names its prompt as a synthesis prompt, not a seat prompt');
-  check(source.includes("councilPrompt: '合成提示词（追加）'") && source.includes("councilPrompt: 'Synthesis prompt (appended)'"),
-    'the synthesis prompt is localized in both languages');
   check(source.includes("React.createElement(Field, { label: t('displayName'), grow: false }"),
     'the new-profile dialog uses the same non-growing field');
 }
@@ -931,25 +883,117 @@ console.log('\n[advanced write types]');
 {
   const base = JSON.parse(JSON.stringify(BASE));
   const draft = card.buildDraft(base, base.advanced, base);
-  draft.roles.librarian.maxTokens = '384000';
-  draft.roles.librarian.temperature = '0.3';
+  draft.roles.explorer.maxTokens = '384000';
+  draft.roles.explorer.temperature = '0.3';
   const ops = card.planUserOps(base, {}, draft);
-  const maxSet = ops.find((op) => op.op === 'set' && op.path.join('.') === 'advanced.roles.librarian.maxTokens');
-  const tempSet = ops.find((op) => op.op === 'set' && op.path.join('.') === 'advanced.roles.librarian.temperature');
+  const maxSet = ops.find((op) => op.op === 'set' && op.path.join('.') === 'advanced.roles.explorer.maxTokens');
+  const tempSet = ops.find((op) => op.op === 'set' && op.path.join('.') === 'advanced.roles.explorer.temperature');
   check(maxSet?.value === 384000 && typeof maxSet.value === 'number',
     'a typed maxTokens is written as a number, not the input string');
   check(tempSet?.value === 0.3 && typeof tempSet.value === 'number',
     'a typed temperature is written as a number');
   const cleared = card.buildDraft(base, base.advanced, base);
-  cleared.roles.librarian.maxTokens = '';
-  const unsetOps = card.planUserOps(base, { advanced: { roles: { librarian: { maxTokens: 384000 } } } }, cleared);
-  check(unsetOps.some((op) => op.op === 'unset' && op.path.join('.') === 'advanced.roles.librarian.maxTokens'),
+  cleared.roles.explorer.maxTokens = '';
+  const unsetOps = card.planUserOps(base, { advanced: { roles: { explorer: { maxTokens: 384000 } } } }, cleared);
+  check(unsetOps.some((op) => op.op === 'unset' && op.path.join('.') === 'advanced.roles.explorer.maxTokens'),
     'clearing the box unsets the field instead of writing an empty string');
-  check(!unsetOps.some((op) => op.op === 'set' && op.path.join('.') === 'advanced.roles.librarian.maxTokens'),
+  check(!unsetOps.some((op) => op.op === 'set' && op.path.join('.') === 'advanced.roles.explorer.maxTokens'),
     'no string value reaches the document');
 }
 
-console.log('\n[rc.2 contract + baseline preservation]');
+console.log('\n[per-role tools / deny / mcps + orchestrator skills]');
+{
+  const BASE2 = JSON.parse(JSON.stringify(BASE));
+  BASE2.mcpServers = { web: { transport: 'streamable-http', url: 'https://example.test/mcp' } };
+  BASE2.presets.p.orchestrator = { effort: 'max', mcps: [], skills: ['*'] };
+  BASE2.presets.p.oracle.deny = ['edit'];
+  const eff2 = (userPreset = {}) => {
+    const merged = JSON.parse(JSON.stringify(BASE2));
+    // The card's effective view replaces a role's array fields whole (user over base).
+    for (const [roleId, role] of Object.entries(userPreset)) merged.presets.p[roleId] = { ...merged.presets.p[roleId], ...role };
+    return merged;
+  };
+  const draftOf = (userPreset) => card.buildDraft(eff2(userPreset), eff2(userPreset).advanced, BASE2);
+  const KNOWN = Array.isArray(card.KNOWN_TOOLS) ? card.KNOWN_TOOLS : [];
+
+  check(KNOWN.length > 0 && typeof card.toolsInputInvalid === 'function' && typeof card.mcpsInputInvalid === 'function',
+    'tool-name and MCP-name validators are exported');
+  check(card.toolsInputInvalid('read, grep') === false && card.toolsInputInvalid('read, nope') === true && card.toolsInputInvalid('') === false,
+    'toolsInputInvalid accepts known tool names and rejects unknown ones');
+  check(card.mcpsInputInvalid('web', ['web']) === false && card.mcpsInputInvalid('web, ghost', ['web']) === true && card.mcpsInputInvalid('', []) === false,
+    'mcpsInputInvalid checks names against the configured MCP servers');
+
+  // Drift guard: the card's tool list is the one the server validates against.
+  check(KNOWN.slice().sort().join(',') === [...TOOL_NAMES].sort().join(','),
+    'card KNOWN_TOOLS equals the server TOOL_NAMES allowlist');
+
+  // Clean draft plans nothing, even with base deny/orchestrator present.
+  const clean = draftOf({});
+  check(clean.roles.oracle.baseDeny.join(',') === 'edit' && clean.roles.oracle.denyExtra === '',
+    'base deny is shown read-only; the editable extra list starts empty');
+  check(card.planUserOps(BASE2, {}, clean).length === 0, 'clean tools/deny/mcps/orchestrator draft plans nothing');
+  check(clean.orchestrator.skills === '*', 'orchestrator skills seed from the base');
+
+  // tools: whole-list replacement; empty means "not configured".
+  const withTools = draftOf({});
+  withTools.roles.fixer.tools = 'read, grep';
+  const toolOps = card.planUserOps(BASE2, {}, withTools);
+  check(toolOps.length === 1 && toolOps[0].op === 'set' && toolOps[0].path.join('.') === 'presets.p.fixer.tools'
+    && toolOps[0].value.join(',') === 'read,grep', `tools plan one whole-list write (${JSON.stringify(toolOps)})`);
+  const clearTools = draftOf({ fixer: { tools: ['read'] } });
+  clearTools.roles.fixer.tools = '';
+  check(card.planUserOps(BASE2, { presets: { p: { fixer: { tools: ['read'] } } } }, clearTools)
+    .some(op => op.op === 'unset' && op.path.join('.') === 'presets.p.fixer.tools'), 'clearing tools unsets the override');
+
+  // deny: the runtime UNIONS base + user, so the card only writes the extras.
+  const extra = draftOf({});
+  extra.roles.oracle.denyExtra = 'bash, edit';
+  const denyOps = card.planUserOps(BASE2, {}, extra);
+  check(denyOps.length === 1 && denyOps[0].op === 'set' && denyOps[0].path.join('.') === 'presets.p.oracle.deny'
+    && denyOps[0].value.join(',') === 'bash', `deny writes only the entries beyond the base (${JSON.stringify(denyOps)})`);
+  const fromUser = draftOf({ oracle: { deny: ['bash'] } });
+  check(fromUser.roles.oracle.denyExtra === 'bash', 'a stored user deny shows up as an extra, not mixed with base entries');
+  fromUser.roles.oracle.denyExtra = '';
+  check(card.planUserOps(BASE2, { presets: { p: { oracle: { deny: ['bash'] } } } }, fromUser)
+    .some(op => op.op === 'unset' && op.path.join('.') === 'presets.p.oracle.deny'), 'clearing the extras unsets the user deny');
+  check(card.toolsInputInvalid('Bash') === true, 'tool names are case-sensitive (the server rejects "Bash")');
+
+  // mcps: replacement list validated against configured servers.
+  const withMcp = draftOf({});
+  withMcp.roles.explorer.mcps = 'web';
+  const mcpOps = card.planUserOps(BASE2, {}, withMcp);
+  check(mcpOps.length === 1 && mcpOps[0].path.join('.') === 'presets.p.explorer.mcps' && mcpOps[0].value.join(',') === 'web',
+    `mcps plan one whole-list write (${JSON.stringify(mcpOps)})`);
+  check(withMcp.knownMcps.join(',') === 'web', 'draft carries the configured MCP server names for validation');
+
+  // orchestrator skills.
+  const orch = draftOf({});
+  orch.orchestrator.skills = '*, !deepwork';
+  const orchOps = card.planUserOps(BASE2, {}, orch);
+  check(orchOps.length === 1 && orchOps[0].path.join('.') === 'presets.p.orchestrator.skills'
+    && orchOps[0].value.join(',') === '*,!deepwork', `orchestrator skills plan one preset write (${JSON.stringify(orchOps)})`);
+  check(card.skillsInputInvalid('Bad_Skill') === true, 'orchestrator skills reuse the skill grant validator');
+
+  // custom-profile documents carry the same fields and still validate server-side.
+  const all = draftOf({});
+  all.roles.fixer.tools = 'read, grep';
+  all.roles.oracle.denyExtra = 'bash';
+  all.roles.explorer.mcps = 'web';
+  all.orchestrator.skills = '*, !deepwork';
+  const doc = card.draftToConfig(all, { mcpServers: BASE2.mcpServers }, BASE2);
+  check(doc.presets.p.fixer.tools.join(',') === 'read,grep' && doc.presets.p.oracle.deny.join(',') === 'bash'
+    && doc.presets.p.explorer.mcps.join(',') === 'web' && doc.presets.p.orchestrator.skills.join(',') === '*,!deepwork',
+    `draftToConfig serializes all four fields (${JSON.stringify(doc.presets)})`);
+  let accepted = true;
+  try { validateConfigDocument(doc); } catch (error) { accepted = false; console.log(String(error)); }
+  check(accepted, 'the serialized document passes the server validator');
+  const untouched = card.draftToConfig(draftOf({}), { mcpServers: BASE2.mcpServers }, BASE2);
+  check(Object.keys(untouched.presets).length === 0, 'an untouched draft serializes no tools/deny/mcps/orchestrator overrides');
+  check(source.includes("t('toolsLabel')") && source.includes("t('denyLabel')") && source.includes("t('mcpsLabel')") && source.includes("t('orchestratorSkillsLabel')"),
+    'card renders the new controls');
+}
+
+console.log('\n[rc.2 contract + manifest metadata]');
 {
   const events = runApply(card);
   check(card.inject.includes('configForms') && !card.inject.includes('settingsScope'), 'rc.2 configForms service replaces the removed settingsScope');
@@ -959,178 +1003,6 @@ console.log('\n[rc.2 contract + baseline preservation]');
   check(events.disposed === true, 'disposing the client removes its whileServed registration');
   check(source.includes('writeSettings(scope, writeOps, liveRevision(scope, snap.revision))'), 'bundled settings writes pass the rc.2 revision fence (read live, not from state)');
   check(source.includes('result === false'), 'a rejected write is surfaced instead of reported as saved');
-  const legacy = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'legacy', 'v0.5.3', 'npm-package', 'client', 'client.js'), 'utf8');
-  // The 0.8.0 council UI intentionally changes RoleRow and the card layout, so
-  // the historical byte comparison covers the pure helpers (write planner,
-  // draft builder, profile serialization) up to RoleRow; the card itself is
-  // exercised by the behavioral checks in this file.
-  const helperRegion = (text) => text.slice(text.indexOf('    function parseAdvancedNumber'), text.indexOf('    function RoleRow(')).replaceAll('\r\n', '\n');
-  // Whole-function substitution for helpers whose changes are intentional.
-  // Field-level replaces would also eat the same identifiers elsewhere.
-  const extractHelper = (text, name) => {
-    const at = text.indexOf(`function ${name}(`);
-    if (at < 0) return undefined;
-    const comment = text.lastIndexOf('/**', at);
-    const start = comment >= 0 && text.slice(comment, at).includes('*/') ? comment : at;
-    const end = text.indexOf('\n    }\n', at);
-    return end < 0 ? undefined : text.slice(start, end + '\n    }\n'.length);
-  };
-  const currentBuildDraft = extractHelper(source, 'buildDraft');
-  const legacyBuildDraft = extractHelper(legacy, 'buildDraft');
-  // ModelSelect has no docblock of its own; bound it at the definition line so
-  // the substitution cannot swallow the helpers above it.
-  const functionBlock = (text, name) => {
-    const at = text.indexOf(`    function ${name}(`);
-    if (at < 0) return undefined;
-    const end = text.indexOf('\n    }\n', at);
-    return end < 0 ? undefined : text.slice(at, end + '\n    }\n'.length);
-  };
-  const currentModelSelect = functionBlock(source, 'ModelSelect');
-  const legacyModelSelect = functionBlock(legacy, 'ModelSelect');
-  // Field gained a `grow` switch: the horizontal default became conditional so
-  // a field inside a COLUMN container does not reserve a 160px-tall row.
-  const currentField = functionBlock(source, 'Field');
-  const legacyField = functionBlock(legacy, 'Field');
-  // 0.8.6: planUserOps coerces the advanced numeric fields before writing (the
-  // input reports strings, and the document requires integers) and treats an
-  // emptied box as unset. Normalize back to the legacy loop.
-  const currentAdvancedOps = `        for (const field of ADVANCED_FIELDS) {
-          const path = ['advanced', 'roles', roleId, field];
-          // The draft holds what the input element reports: a STRING, and ''
-          // once the user clears it. The namespace document requires a
-          // positive integer, so writing the raw value rejected the whole
-          // document — the save looked impossible even after the field was
-          // emptied. Coerce here (the card already gates saving on a valid
-          // number) and treat an empty box as "unset".
-          const raw = d[field];
-          const dv = raw === undefined || raw === '' ? undefined : parseAdvancedNumber(raw, field);
-          const uv = getPath(user, path);
-          if (dv === undefined || dv === null) {
-            if (uv !== undefined) ops.push({ op: 'unset', path });
-          } else if (!deepEqualJson(uv, dv)) {
-            ops.push({ op: 'set', path, value: dv });
-          }
-        }
-`;
-  const legacyAdvancedOps = `        for (const field of ADVANCED_FIELDS) {
-          const path = ['advanced', 'roles', roleId, field];
-          const dv = d[field];
-          const uv = getPath(user, path);
-          if (dv === undefined) {
-            if (uv !== undefined) ops.push({ op: 'unset', path });
-          } else if (!deepEqualJson(uv, dv)) {
-            ops.push({ op: 'set', path, value: dv });
-          }
-        }
-`;
-  const derivedSkip = "          // council.enabled is derived from the seats; never write it.\n          if (field === 'enabled' && DERIVED_ENABLED_ROLES.has(roleId)) continue;\n";
-  const derivedTextOps = "        for (const field of ADVANCED_TEXT_FIELDS) {\n          const path = ['advanced', 'roles', roleId, field];\n          const dv = d[field];\n          const uv = getPath(user, path);\n          if (dv === undefined || dv === '') {\n            if (uv !== undefined) ops.push({ op: 'unset', path });\n          } else if (!deepEqualJson(uv, dv)) {\n            ops.push({ op: 'set', path, value: dv });\n          }\n        }\n";
-  const derivedTextAdvanced = "        for (const field of ADVANCED_TEXT_FIELDS) {\n          const value = role[field];\n          if (value === undefined || value === '' || deepEqualJson(value, baseRole[field])) continue;\n          advanced[field] = value;\n        }\n";
-  const normalize = (text) => {
-    let out = text;
-    // New profile-selection/write helpers have no legacy counterpart.
-    for (const name of ['selectionInRoster', 'profileSaveMode', 'writeSettings', 'canDeleteProfile', 'deleteErrorKey']) {
-      const block = extractHelper(out, name);
-      if (block === undefined) continue;
-      const before = out;
-      // Drop the block together with its surrounding blank line/indent so the
-      // historical comparison sees the two neighbouring helpers adjacent.
-      out = out.replace(`\n\n    ${block}\n`, '\n\n');
-      if (out === before) out = out.replace(block, '');
-    }
-    // The default-profile selection now rejects ids outside the roster, and
-    // profileSaveMode replaces the old inline bundled/custom branch.
-    for (const name of ['normalizeProfileRoster', 'resolveInitialSelection']) {
-      const current = extractHelper(out, name);
-      const previous = extractHelper(legacy, name);
-      if (current !== undefined && previous !== undefined) out = out.replace(current, previous);
-    }
-    return out
-      // 0.8.2 adds the profile-delete RPC to the adapter; the historical call
-      // shapes are unchanged.
-      .replaceAll("        delete: (payload) => call(PROFILE_RPC_METHODS.delete, payload),\n", '')
-      .replaceAll('await scope.mutate(writeOps, snap.revision);', 'await scope.mutate(writeOps);')
-      // 0.2 primitives renamed the icon exports; the card resolves them at runtime.
-      .replaceAll('renderIcon(ui, ICON_WARNING, { size: 14 })', 'React.createElement(ui.IconWarningOutline16, { size: 14 })')
-      .replaceAll('renderIcon(ui, ICON_CHECK, { size: 14 })', 'React.createElement(ui.IconCheckOutline16, { size: 14 })')
-      .replaceAll('renderIcon(ui, ICON_CHEVRON, ', 'React.createElement(ui.IconChevronDownOutline14, ')
-      // 0.2 renders the card as a settings page; it opens expanded by default.
-      .replaceAll(
-      [
-        "      // Expanded by default: on DSH 0.2 the card is a settings page (the",
-        "      // `settings.section` slot), so the content should be visible on entry",
-        "      // instead of hiding behind an extra click. The header stays a toggle.",
-        "      const [cardOpen, setCardOpen] = React.useState(true);",
-      ].join('\n'),
-      [
-        "      // Collapsed by default (GUI acceptance): the tab lays out bare slot",
-        "      // cards with no host chrome — unlike built-in cards there is no",
-        "      // host-provided disclosure wrapper, so the card draws its own.",
-        "      const [cardOpen, setCardOpen] = React.useState(false);",
-      ].join('\n'),
-      )
-      // 0.2 provides no nested `remote.session` service; the card probes it defensively.
-      .replaceAll(
-      [
-        "        // Reading `remote.session` on a host that does not provide that nested",
-        "        // service throws inside cordis (the traceable proxy resolves nested",
-        "        // service names), so probe it defensively instead of with `?.`.",
-        "        let modelCatalog;",
-        "        try {",
-        "          const face = remote?.session;",
-        "          if (typeof face?.modelCatalog === 'function') modelCatalog = face.modelCatalog.bind(face);",
-        "        } catch {",
-        "          modelCatalog = undefined;",
-        "        }",
-        "        if (modelCatalog === undefined) {",
-        "          setModels({ status: 'error', groups: [] });",
-        "          return;",
-        "        }",
-        "        Promise.resolve(modelCatalog()).then((response) => {",
-      ].join('\n'),
-      [
-        "        if (remote?.session?.modelCatalog === undefined) {",
-        "          setModels({ status: 'error', groups: [] });",
-        "          return;",
-        "        }",
-        "        Promise.resolve(remote.session.modelCatalog()).then((response) => {",
-      ].join('\n'),
-      )
-      // 0.8.0 makes the editor inherit missing roles from the shipped base (so a
-      // release that adds roles cannot silently enable them) and derives the
-      // council synthesizer's enabled bit from its seats. Normalize those
-      // intentional changes back to the legacy text before comparing.
-      .replaceAll(currentBuildDraft, legacyBuildDraft)
-      // 0.8.5 (issue #11) turns "inherit the session model" into a first-class
-      // option and stops rendering the catalog notice as the selected value;
-      // the behavioral checks above cover the new control.
-      .replaceAll(currentModelSelect, legacyModelSelect ?? currentModelSelect)
-      .replaceAll(currentField, legacyField ?? currentField)
-      .replaceAll(derivedSkip, '')
-      .replaceAll(currentAdvancedOps, legacyAdvancedOps)
-      .replaceAll("          if (field === 'enabled' && DERIVED_ENABLED_ROLES.has(roleId)) continue;\n", '')
-      .replaceAll(derivedTextOps, '')
-      .replaceAll(derivedTextAdvanced, '')
-      .replaceAll('buildDraft(effective, effective?.advanced, baseline ?? config)', 'buildDraft(effective, effective?.advanced)')
-      .replaceAll('buildDraft(editEffective, editEffective?.advanced, base)', 'buildDraft(editEffective, editEffective?.advanced)')
-      .replaceAll('buildDraft(base, base?.advanced, base)', 'buildDraft(base, base?.advanced)')
-      // 0.8.8 (issue #12): the shared control style paints the card surface
-      // instead of `transparent`, because Windows/Linux composites the native
-      // <select> popup over the control's own background-color. The closed
-      // control sits on that same surface, so nothing visible changed.
-      .replaceAll([
-        "    // A native <select> hands its own background-color to the popup, and",
-        "    // Windows/Linux Blink draws that popup itself — macOS uses the AppKit menu",
-        "    // and ignores CSS, which is why the desktop app never showed the report.",
-        "    // `transparent` composited the option list onto white while the option text",
-        "    // stayed light: a white-on-white menu whose entries only surfaced under the",
-        "    // pointer's highlight (issue #12). Painting the card surface token keeps a",
-        "    // closed control visually unchanged and gives the popup a real backdrop.",
-        '',
-      ].join('\n'), '')
-      .replaceAll("color: color.text, background: 'var(--dsw-alias-bg-layer-3)'", "color: color.text, background: 'transparent'");
-  };
-  check(normalize(helperRegion(source)) === normalize(helperRegion(legacy)), 'historical helpers and complete card behavior are preserved apart from the rc.2 revision argument and the icon-name adaptation');
   for (const [manifestPath, expectedClient] of [['package.json', './npm-package/client/client.js'], ['npm-package/package.json', './client/client.js']]) {
     const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', manifestPath), 'utf8'));
     check(manifest.exports['./client'] === expectedClient, manifestPath + ': client export resolves the restored bundle');

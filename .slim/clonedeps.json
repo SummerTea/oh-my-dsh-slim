@@ -1,0 +1,22 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-09T00:00:00.000Z",
+  "dependencies": [
+    {
+      "name": "deepseek-harness",
+      "resolvedVersion": "0.2.2-rc.5",
+      "repoUrl": "https://github.com/deepseek-ai/deepseek-harness.git",
+      "ref": "dsh-v0.2.2-rc.5",
+      "path": ".slim/clonedeps/repos/deepseek-ai__deepseek-harness",
+      "reason": "Core harness source used by this project"
+    },
+    {
+      "name": "oh-my-opencode-slim",
+      "resolvedVersion": "3.0.9",
+      "repoUrl": "https://github.com/alvinunreal/oh-my-opencode-slim.git",
+      "ref": "v3.0.9",
+      "path": ".slim/clonedeps/repos/alvinunreal__oh-my-opencode-slim",
+      "reason": "Upstream agent/skill/workflow reference for this slim fork"
+    }
+  ]
+}

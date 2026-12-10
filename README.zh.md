@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.8.10 · DSH 0.2 兼容版本线**
+**oh-my-dsh-slim · 0.9.0 · DSH 0.2 兼容版本线**
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）中适配
 [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim) 的角色委派体系：
@@ -18,6 +18,16 @@
 
 Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署名。
 见 [LICENSE](./LICENSE)。English version: [README.md](./README.md)。
+
+> **0.9.0（2026-12-10）：角色与技能体系重构（含破坏性变更）。** 角色收敛为 5 个（`oracle`、
+> `designer`、`fixer`、`explorer`、`fast-generic`）：`librarian` 并入 `explorer`，删除 `observer`
+> 与整个 Council（旧配置键静默忽略），新增 `fast-generic`；提示词对齐 oh-my-opencode-slim v3.0.9。
+> 随包 9 个上游技能，仅在内置预设内挂载，按角色白名单限制，并同时遮蔽宿主的 `/技能名` 手势。
+> 默认不再内置 `context7` / `gh_grep` MCP（改用 `web_search` / `web_fetch`）。设置卡片新增按角色的
+> `tools`、追加式 `deny`、`mcps` 与编排器 `skills` 编辑。已删除 `legacy/`。
+> 本仓库独立于 ninipa/oh-my-dsh-slim 演进，后者只作来源说明。
+> 已在已安装桌面宿主（DSH 0.2.2-rc.5）验证：T0（含 host-row audit）、162 项测试（156 通过、
+> 6 项需宿主参照物而跳过）、5 个已安装宿主 smoke，以及一次真实模型委派。
 
 > **0.8.10（2026-11-18）：适配 DSH 0.2.2-rc.2–rc.4。** 从 0.2.2-rc.2 起，宿主把委派结果从 session id
 > 改成子代理名字（`agent-1`），并扁平化 activation 参数、在自己的 base 组合里真正关闭了
@@ -76,11 +86,12 @@ Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署�
 | oracle | subagent_oracle | 继承会话模型 | 跟随会话 | 只读 |
 | designer | subagent_designer | 继承会话模型 | 跟随会话 | 可写 |
 | fixer | subagent_fixer | 继承会话模型 | 跟随会话 | 可写 |
-| explorer | subagent_explorer | 继承会话模型 | 跟随会话 | 只读 |
-| librarian | subagent_librarian | 继承会话模型 | 跟随会话 | 只读 + 角色作用域 MCP |
+| explorer | subagent_explorer | 继承会话模型 | 跟随会话 | 只读 + 内置联网检索/抓取 |
+| fast-generic | subagent_fast_generic | 继承会话模型 | 跟随会话 | 只读 + Shell 命令 |
 
-- oracle 负责架构、复杂排障与评审；designer 负责 UI/UX；fixer 负责有边界的实现；explorer 负责
-  代码勘察；librarian 负责外部调研。
+- oracle 负责架构、复杂排障与评审；designer 负责 UI/UX；fixer 负责有边界的实现；explorer 合并负责
+  代码勘察与外部调研，默认直接调用 DSH 内置的 `web_search` 与 `web_fetch`（免代理直连 DeepSeek
+  联网检索与抓取；也可按需自行添加角色作用域 MCP）；fast-generic 负责轻量快速的通用只读/命令执行任务。
 - **模型默认跟随当前会话的主模型**（0.8.5）：随包不预置 provider/model，在卡片的模型下拉里选一个
   具体模型才会固定；下拉第一项「继承会话模型」可随时切回。provider 与 model 必须成对配置，只有
   一半时会被忽略并按继承处理。跟随按**每次请求**重读主对话的当前配置，所以在运行中的会话里改回
@@ -91,58 +102,48 @@ Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署�
   档位会在同一次编辑里自动清为跟随。固定了模型的角色仍按该模型校验。
 - **输出上限归模型，不归角色**（0.8.6）：角色不预置 `maxTokens`。跟随会话时用主对话的上限；
   固定模型时默认用该模型的默认上限，卡片「高级 → token 上限」留空即可，填了才生效（超过模型声明
-  的默认值会被 clamp）；固定到另一个模型时不再继承主对话的上限。温度、工具、提示词、
+  的默认值会被 clamp）；固定到另一个模型时不再继承主对话的上限。温度、工具、提示词、技能、
   MCP 等角色属性不跟随，它们与模型能力无关。
-- 角色继承全局工具，只读角色 deny `edit`/`write`；全部角色 deny 控制类工具（`skill`、`job_kill`、
+- 角色继承全局工具，只读角色 deny `edit`/`write`；全部角色 deny 控制类工具（`job_kill`、
   `job_list`、`job_output`、`todo_write`、`ask_user_question`），禁止继续委派（`maxDepth: 1`）。
-- **observer 预留但强制关闭**：委派提示是纯文本，宿主按主模型视觉能力门控粘贴图片。
-  附件转发尚未支持时，请直接使用支持视觉的主模型。
+  技能白名单为空的角色还会自动 deny `skill` 工具。
 
 委派默认后台且可续聊。独立任务一起派发，主代理不能重做运行中子任务或把中间回报当成完成。
 **reported 不等于 settled**；正式结束通知后再整合。`subagent_result` 只读已结束子代理最终消息，
 不唤醒子代理、不消耗额外模型回合。
 
-## Council 议会（0.8.0）
+## 预设作用域技能与按角色白名单
 
-三个只读议员席位加一个零工具合成器：把同一个问题交给多个模型独立分析，再合成一份带共识等级的
-报告。默认全部关闭；**至少启用 2 个议员才算 Council**，只开 1 个时该席位是普通只读委派。
-
-| 角色 | 工具 | 权限 | 默认 |
-|---|---|---|---|
-| councillor-alpha / beta / gamma | subagent_councillor_alpha / … | 只读（read/glob/grep，固定上限，只能收窄） | 关闭 |
-| council | subagent_council | 零工具（合成专用） | 随席位派生 |
-
-- 在设置卡片的 Council 分组里给每个议员选 provider/model/思考强度；建议三席使用不同模型。
-- **未配置 provider/model 的席位继承当前会话模型**；如果所有席位都继承，议会只是同一模型的重复采样，卡片会给出提示。
-- 合成器没有独立开关：≥2 席启用时自动挂载；席位全关时整个 Council 不出现（工具与提示段都没有）。
-- 席位与合成器都不能使用 MCP（配置会拒绝 `mcps`），外部资料由主代理先抓取后放进问题里。
-- 席位提示词可在席位的“高级”里追加（`personaAppend`）；提示词按字面量渲染，不要写 `{{变量}}`。
-- 用法：在新会话里明确说“用 council 评估 …”或“让几个模型分别看 …”。编排模型会在同一条消息里
-  并行派发、等全部席位返回后再调用合成器；普通问题不会自动触发，成本敏感时可直接说“不要用 council”。
-- 成本：一次 Council 至少 4 个模型会话（3 议员 + 1 合成），是系统里最贵的路径，按需使用。
-- 限制：固定 3 席；不支持任意席位数与模型 fallback 链；没有 `@council` 提及路由（用自然语言）。
-  Council 段只注入顶层会话；冷恢复后的席位仍保持只读。
-- 排障：如果卡片显示 Council 已启用但新会话里没有 `subagent_councillor_*` / `subagent_council`，先确认是新会话；
-  宿主日志里的 `omds-council-mode` 警告会说明是席位工具还是合成器没有挂上。
-- 其它已知边界：一次 Council 占用 3 席 + 1 合成器，与其它后台 lane 共享宿主 `maxActiveSubagents`（默认 8）；
-  没有代码级超时或 kill-switch，卡住时需自行中止；per-seat MCP 是**有意禁止**（MCP 会绕过 `tools.restrict`）。
+- 本预设随包移植了 `oh-my-opencode-slim` 的 9 个技能（`ai-estimates`、`clonedeps`、`codemap`、
+  `deanchor`、`deepwork`、`simplify`、`step-back`、`verification-planning`、`worktrees`），
+  通过 `omds-bundled-skills` 与宿主 `skill-filesystem` / `tool-skill` 行挂载。
+- **仅内置预设生效**：内置技能仅挂载在 `preset-oh-my-dsh-slim`（「极简角色委派」）内；切换到
+  `standard` 或其他预设时不会加载这些内置技能；自定义命名配置（`profile-*`）同样剥离 `omds-bundled-skills`。
+- **按角色技能白名单（`skills`）**：
+  - `orchestrator` 默认 `["*"]`（放行全部可见技能）。
+  - `oracle` 默认 `["simplify"]`（在子代理作用域屏蔽其余技能）。
+  - `designer`、`fixer`、`explorer`、`fast-generic` 默认 `[]`（自动 deny `skill` 工具；如需启用，可在高级里填写具体技能名、`*` 或 `!名称` 排除项）。
+  - 角色提示词还可在高级设置里通过字面量 `personaAppend` 追加（不做 `{{变量}}` 插值）。
+- **设置卡片覆盖范围**：每个角色的「高级」里可编辑 `skills`、`tools`（整体白名单）、追加式 `deny`
+  （默认禁用项只读展示，不能解除）与 `mcps`（须是 `mcpServers` 里已定义的名字）；编排器的 `skills`
+  在角色列表上方单独一栏。`mcpServers` 本身仍需在 JSON 文档里编辑。
 
 ## 安装已发布版本（随后重启）
 
 桌面 App 的 `desktop` profile **只能通过桌面插件管理器管理**，不能使用 `dsh plugin --profile desktop`。在管理器的安装入口填写固定版本：
 
 ```text
-oh-my-dsh-slim@0.8.10
+oh-my-dsh-slim@0.9.0
 ```
 
 请按发布说明中的明确版本安装，不要依赖浮动 tag，也不要替换为持续变动的开发分支。
 0.6.1 属于 DSH 0.2 版本线；DSH ≤0.1.5 用户继续留在 0.5.3。官方源码与发布标签见
-[ninipa/oh-my-dsh-slim](https://github.com/ninipa/oh-my-dsh-slim/releases)。
+[SummerTea/oh-my-dsh-slim](https://github.com/SummerTea/oh-my-dsh-slim/releases)。
 
 以下 CLI 命令仅适用于非桌面管理的 profile：
 
 ```bash
-dsh plugin --profile <profile> add oh-my-dsh-slim@0.8.10
+dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.0
 ```
 
 本地 checkout 也可——安装仓库根目录即可，其 export map 提供与发布包相同的模块：
@@ -169,8 +170,7 @@ dsh plugin --profile <profile> add /path/to/oh-my-dsh-slim
 
 - 仓库根：本地 checkout 安装时使用的包清单，其 export map 提供与发布包相同的模块；
 - `npm-package/`：发布包内容（npm 实际收到的就是这个目录）；
-- `test/`：单元/契约测试，以及两套可选的已安装宿主 smoke；
-- `legacy/v0.5.3/`：历史目录式预设线，保留用于对比基线。
+- `test/`：单元/契约测试，以及可选的已安装宿主 smoke。
 
 ## 原生预设与设置
 
@@ -215,12 +215,11 @@ profile。**这不证明桌面 GUI 已自动渲染角色配置表单**；宿主�
 {
   "preset": "my-dsh-normal",
   "roles": {
-    "oracle": { "provider": "deepseek-official", "model": "deepseek-v4-pro", "effort": "max" },
-    "librarian": { "mcps": ["context7", "gh_grep"] }
+    "oracle": { "provider": "deepseek-official", "model": "deepseek-v4-pro", "effort": "max", "skills": ["simplify"] },
+    "explorer": { "mcps": ["my_docs_mcp"] }
   },
   "mcpServers": {
-    "context7": { "transport": "streamable-http", "url": "https://mcp.context7.com/mcp" },
-    "gh_grep": { "transport": "streamable-http", "url": "https://mcp.grep.app" }
+    "my_docs_mcp": { "transport": "streamable-http", "url": "https://docs.example.test/mcp" }
   }
 }
 ```
@@ -228,7 +227,9 @@ profile。**这不证明桌面 GUI 已自动渲染角色配置表单**；宿主�
 - 紧凑 `roles` 高于 `presets[<name>]`；`advanced.roles.<roleId>` 最后合并。
   局部覆盖保留随包角色字段；文档选择阶段数组整体替换，角色 deny 合并以保留限制。
 - 角色键包括 `enabled`、`provider`、`model`、`effort`、`temperature`、`maxTokens`、`tools`、
-  `deny`、`mcps`、`personaAppend`。非空 `tools` 为穷举白名单；空数组表示未配置，不是禁止全部工具。
+  `deny`、`mcps`、`skills`、`personaAppend`。非空 `tools` 为穷举白名单；空数组表示未配置，
+  不是禁止全部工具。`skills` 使用 kebab-case 技能名、`*` 或 `!名称` 排除项；空列表会自动 deny
+  `skill` 工具并隐藏全部技能。`personaAppend` 按字面量渲染，不做 `{{变量}}` 插值。
 - `provider` 与 `model` 必须成对出现：上例中的路由只是**示例**（随包不再预置）；省略两者或只写一半
   都表示继承会话模型，只有一半时会丢弃并写一条启动提示。
 - effort 只校验 token 形状，不限于随包 `off`/`low`/`high`/`max`。委派时检查模型元数据并报告不匹配。
@@ -238,10 +239,12 @@ profile。**这不证明桌面 GUI 已自动渲染角色配置表单**；宿主�
 
 ## 官方角色作用域 MCP 已恢复
 
-原生角色 MCP 行把宿主自己的 **`@deepseek-ai/dsh-mcp-client`** 挂载到对应角色的准确 Agent context。
-每个角色的 `mcps` 从 `mcpServers` 选择连接；默认 librarian 选择 context7 与 gh_grep。
-这是实际的作用域原生客户端挂载，**不再只是 persona 提示或配置声明**。官方客户端负责 transport、
-工具、资源、prompt 与重连；预设只负责作用域选择、就绪屏障及释放。
+原生角色 MCP 行可在配置后把宿主自己的 **`@deepseek-ai/dsh-mcp-client`** 挂载到对应角色的准确 Agent
+context。默认情况下**随包不再预置任何远程 MCP 服务器**（`mcpServers: {}`，各角色 `mcps: []`），
+外部文档与网页检索开箱即使用 DSH 内置的 `web_search` / `web_fetch`（避免无代理环境因等待远程
+MCP 拖慢子代理启动）。当你在配置文件的 `mcpServers` 与角色 `mcps` 中自行声明服务时，挂载的仍是
+实际的作用域原生客户端，**不再只是 persona 提示或配置声明**。官方客户端负责 transport、工具、
+资源、prompt 与重连；预设只负责作用域选择、就绪屏障及释放。
 
 MCP 启动语义按原版保留：仅可续聊后台子代理挂载，首次提示组装最多等待 20 秒，连接失败不阻断
 首个模型请求；刷新首次工具快照，后续轮次不重复等待。8 项 scope 生命周期回归通过，覆盖快照刷新、
@@ -250,8 +253,8 @@ MCP 服务可用性、鉴权与定价不是本包保证。
 
 **MCP 信任边界**：Agent 本层注册的 MCP 工具不受继承 `toolFilter` 限制。
 只读角色策略限制的是继承的内置工具，**不会自动把任意配置的 MCP 服务器变成只读**。
-当前批准的默认 context7/gh_grep 是调研工具。添加具备写入/修改能力的 MCP 前需信任服务器并检查工具，
-不要把角色的「只读」标签当成防止远程副作用的通用保证。
+为只读角色添加自定义 MCP 前需信任服务器并检查工具，不要把角色的「只读」标签当成防止远程副作用的
+通用保证。
 
 ## 验证与边界
 
@@ -261,8 +264,7 @@ npm test
 
 运行仓库的 `node --test test/*.test.mjs` **单元/契约测试**，涉及包结构、原生设置与导入安全、角色路由、
 请求/结果处理、生命周期及 MCP 作用域。mock 宿主、provider 与 MCP 的测试不是真实 provider 验收。
-历史对比基线随仓库收录于 `test/fixtures/upstream-v0.5.3/`，以固定原始 Git blob 哈希核验；
-测试不依赖 `.git` 或完整克隆历史。需要已安装宿主参照物的集成用例在参照物缺失时显示明确跳过原因。
+需要已安装宿主参照物的集成用例在参照物缺失时显示明确跳过原因。
 `semver` 固定为开发依赖，版本范围交叉校验不再依赖 npm 自带副本。
 
 基础 smoke 直接调用 profile 后端，**不验证 `/omds` 的 HTTP 路由注册**。
@@ -277,7 +279,7 @@ npm test
 另行完成的**真实打包 DSH 0.2.0-rc.2 无网络 smoke 已通过**：使用已安装 ASAR 的 Electron 44 / Node 24，
 隔离 `DSH_HOME`，启动 dsh-base、原生预设 registry、伴生行与预设；角色 roster 及完整组合
 `registry.resolve` 健康、无 broken 行。没有修改桌面用户安装，也没有 LLM、provider 或 MCP 网络请求。
-这只证明打包加载与原生宿主组合接入，不等于真实 provider E2E，也不证明 context7/gh_grep 远程工具可用。
+这只证明打包加载与原生宿主组合接入，不等于真实 provider E2E，也不证明在线远程 MCP 工具可用。
 后续 E2E 需要凭据、网络及明确安装并重启过的目标 profile。
 
 其他边界：
@@ -293,7 +295,8 @@ npm test
 
 - [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)（MIT © 2025 alvinunreal）：
   角色体系与 persona 来源。
-- [ninipa/oh-my-dsh-slim](https://github.com/ninipa/oh-my-dsh-slim)：上游 DSH 移植（本仓库）。
+- [ninipa/oh-my-dsh-slim](https://github.com/ninipa/oh-my-dsh-slim)：本仓库起步时基于的 DSH 移植版本。
+  仅作来源说明：本仓库独立演进，不再跟随该项目。
 - [E2E-AK-OI/oh-my-dsh-slim](https://github.com/E2E-AK-OI/oh-my-dsh-slim)：通过 cherry-pick 引入的
   native foundation，保留原作者署名。此为来源说明，不代表本次兼容性更新完成了 E2E 验证。
 - [Lyrissonare/oh-my-dsh-slim](https://github.com/Lyrissonare/oh-my-dsh-slim)：研究 discovery workaround，

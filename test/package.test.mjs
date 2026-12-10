@@ -163,7 +163,7 @@ test('the bundled defaults reach every role without a user config file', async (
     config.resetConfigForTests();
     const loaded = config.loadConfig();
     assert.equal(loaded.preset, 'my-dsh-normal');
-    assert.ok(loaded.servers.context7, 'the bundled MCP servers survive');
+    assert.deepEqual(loaded.servers, {}, 'no remote MCP servers ship by default');
     for (const roleId of config.ROLE_IDS) {
       const role = loaded.roles[roleId];
       const shipped = JSON.parse(readFileSync(join(root, 'npm-package', 'preset', 'defaults.json'), 'utf8'))
@@ -177,7 +177,9 @@ test('the bundled defaults reach every role without a user config file', async (
       assert.equal(role.effort, undefined, roleId + ': no shipped effort (follows the session effort)');
     }
     assert.deepEqual(loaded.roles.oracle.mcps, []);
-    assert.deepEqual(loaded.roles.librarian.mcps, ['context7', 'gh_grep']);
+    assert.deepEqual(loaded.roles.explorer.mcps, []);
+    assert.deepEqual(loaded.roles.oracle.skills, ['simplify']);
+    assert.deepEqual(loaded.orchestrator.skills, ['*']);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
@@ -211,11 +213,11 @@ test('a partial user override keeps the shipped role settings', async () => {
     assert.equal(roles.oracle.model, 'custom-oracle-model', 'the user model wins');
     assert.equal(roles.oracle.provider, 'local', 'the user provider pairs with it');
     assert.equal(roles.oracle.effort, undefined, 'a route-only override does not invent an effort');
-    assert.deepEqual(
-      roles.oracle.deny,
-      ['edit', 'write', 'skill', 'job_kill', 'job_list', 'job_output', 'todo_write', 'ask_user_question'],
-      'the shipped deny list survives a route-only override',
-    );
+    const shippedOracleDeny = JSON.parse(readFileSync(join(root, 'npm-package', 'preset', 'defaults.json'), 'utf8'))
+      .presets['my-dsh-normal'].oracle.deny;
+    assert.deepEqual(roles.oracle.deny, shippedOracleDeny,
+      'the shipped deny list survives a route-only override');
+    assert.deepEqual(roles.oracle.skills, ['simplify'], 'shipped skills survive a route-only override');
     assert.equal(roles.oracle.maxTokens, undefined, 'no role ships an output cap; the model owns it');
     assert.equal(roles.explorer.enabled, false, 'the user may disable one role');
     assert.equal(roles.designer.model, undefined, 'untouched roles inherit the session model');
@@ -282,7 +284,8 @@ test('a route reaches the host only as a pair; effort only rides a pinned route'
     assert.equal(role.agentOptions.model, undefined, roleId + ': no model without a shipped route');
     assert.equal(role.agentOptions.reasoningEffort, undefined, roleId + ': no effort without an explicit setting');
     assert.equal(role.agentOptions.maxTokens, undefined, roleId + ': the output cap follows the session, not the role');
-    assert.deepEqual(role.toolFilter.deny, shipped[roleId].deny, roleId + ': deny reaches the tool filter');
+    const expectedDeny = roleId === 'oracle' ? shipped[roleId].deny : [...shipped[roleId].deny, 'skill'];
+    assert.deepEqual(role.toolFilter.deny, expectedDeny, roleId + ': deny reaches the tool filter');
   }
   assert.equal(roles.resolveRole({ definition: { roleId: 'oracle', persona: 'body' } }).toolFilter.allow, undefined);
 
@@ -406,15 +409,8 @@ test('the client bundle keeps the backend role roster in sync', async () => {
     assert.ok(match, name + ' is declared in the client bundle');
     return match[1].split(',').map((entry) => entry.trim().replace(/^'|'$/g, '')).filter(Boolean);
   };
-  const upstream = list('UPSTREAM_ROLE_IDS');
-  const seats = list('COUNCILLOR_ROLE_IDS');
-  const council = source.match(/const COUNCIL_ROLE_ID = '([^']+)';/)[1];
-  assert.deepEqual(upstream, [...config.UPSTREAM_ROLE_IDS], 'upstream roster');
-  assert.deepEqual(seats, [...config.COUNCILLOR_ROLE_IDS], 'council seat roster');
-  assert.equal(council, config.COUNCIL_ROLE_ID, 'synthesizer role id');
-  assert.deepEqual([...upstream, ...seats, council], [...config.ROLE_IDS], 'composed roster');
-  assert.match(source, /const ROLE_IDS = \[\.\.\.UPSTREAM_ROLE_IDS, \.\.\.COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID\];/,
-    'ROLE_IDS must be composed, not duplicated as a literal');
+  const roleIds = list('ROLE_IDS');
+  assert.deepEqual(roleIds, [...config.ROLE_IDS], 'client role roster');
 });
 
 test('the client profile RPC map mirrors the host endpoint table', () => {

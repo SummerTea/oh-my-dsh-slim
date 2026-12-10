@@ -3,8 +3,8 @@
 # Same declaration as the repository-root cordis.patch.yml. Exported package
 # subpaths keep non-client rows out of the host's client-package scan, while
 # the bare root companion declares the client once. When the package is
-# installed with (after publication by ninipa/oh-my-dsh-slim)
-#   dsh plugin --profile <non-desktop-profile> add oh-my-dsh-slim@0.8.10
+# installed from this repository (SummerTea/oh-my-dsh-slim)
+#   dsh plugin --profile <non-desktop-profile> add oh-my-dsh-slim@0.9.0
 # Use the desktop plugin manager for desktop installs. Before publication,
 # use an explicitly reviewed commit, not a moving development branch.
 # The loader appends these rows and the preset mounts with the rest of the tree.

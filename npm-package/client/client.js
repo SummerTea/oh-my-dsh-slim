@@ -43,22 +43,61 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.8.10';
-    const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
-    const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
-    // Council's synthesizer has no user-facing enable switch: it is active
-    // exactly when at least two councillors are. Never persist its enabled bit.
-    const COUNCIL_ROLE_ID = 'council';
-    const COUNCIL_ROLE_IDS = [...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
-    const MIN_COUNCIL_SEATS = 2;
-    const ROLE_IDS = [...UPSTREAM_ROLE_IDS, ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
-    const DERIVED_ENABLED_ROLES = new Set([COUNCIL_ROLE_ID]);
-    const COUNCIL_DESC_KEYS = {
-      'councillor-alpha': 'roleCouncillorAlpha',
-      'councillor-beta': 'roleCouncillorBeta',
-      'councillor-gamma': 'roleCouncillorGamma',
-      council: 'roleCouncil',
+    const VERSION = '0.9.0';
+    const ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'fast-generic'];
+    const ROLE_DESC_KEYS = {
+      oracle: 'roleOracle',
+      designer: 'roleDesigner',
+      fixer: 'roleFixer',
+      explorer: 'roleExplorer',
+      'fast-generic': 'roleFastGeneric',
     };
+    const SKILL_GRANT_PATTERN = /^!?(?:\*|[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+    function parseSkillsInput(raw) {
+      if (Array.isArray(raw)) {
+        const out = [];
+        for (const item of raw) {
+          const token = typeof item === 'string' ? item.trim() : '';
+          if (token !== '' && !out.includes(token)) out.push(token);
+        }
+        return out;
+      }
+      if (typeof raw !== 'string') return [];
+      const out = [];
+      for (const part of raw.split(/[\s,]+/)) {
+        const token = part.trim();
+        if (token !== '' && !out.includes(token)) out.push(token);
+      }
+      return out;
+    }
+    function formatSkillsInput(skills) {
+      return Array.isArray(skills) && skills.length > 0 ? skills.join(', ') : '';
+    }
+    function skillsInputInvalid(raw) {
+      if (raw === undefined || raw === null || raw === '') return false;
+      return parseSkillsInput(raw).some((token) => !SKILL_GRANT_PATTERN.test(token));
+    }
+    // Global tool names a role may allow/deny. Mirrors TOOL_NAMES in
+    // preset/config.js (test/client-card.test.mjs fails if they drift) because the
+    // server rejects any other name and the card must not stage it.
+    const KNOWN_TOOLS = [
+      'read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
+      'web_search', 'web_fetch', 'skill', 'job_kill', 'job_list', 'job_output',
+      'todo_write', 'ask_user_question', 'present', 'working_directory',
+      'subagent', 'subagent_fork', 'subagent_oracle', 'subagent_designer',
+      'subagent_fixer', 'subagent_explorer', 'subagent_fast_generic',
+      'subagent_result', 'send_message', 'interrupt_agent', 'list_agents',
+      'wait_agent', 'workflow',
+    ];
+    function toolsInputInvalid(raw) {
+      if (raw === undefined || raw === null || raw === '') return false;
+      return parseSkillsInput(raw).some((token) => !KNOWN_TOOLS.includes(token));
+    }
+    function mcpsInputInvalid(raw, known) {
+      if (raw === undefined || raw === null || raw === '') return false;
+      const names = Array.isArray(known) ? known : [];
+      return parseSkillsInput(raw).some((token) => !names.includes(token));
+    }
     const EFFORTS = ['none', 'off', 'low', 'medium', 'high', 'max'];
 
     // Reasoning-effort selection is MODEL-scoped: the host model catalog
@@ -189,9 +228,7 @@ window.__ModuleLoader__.load({
      * Whether a role's stored effort must block saving and render the error.
      *
      * A switched-off role is never dispatched, so its effort cannot fail at
-     * dispatch and must not gate the card: observer ships disabled with
-     * effort "high", and a model without that level would otherwise lock every
-     * save — including the roles the user is actually editing.
+     * dispatch and must not gate the card.
      */
     function effortGatesSave(role, groups) {
       return role?.enabled !== false
@@ -208,39 +245,6 @@ window.__ModuleLoader__.load({
     // The host rejects these too; the card must not stage them in the first place.
     const personaAppendInvalid = (value) =>
       typeof value === 'string' && (value.length > PERSONA_APPEND_MAX || value.includes('{{'));
-
-    /**
-     * Warning keys for the Council group, derived from the draft.
-     * - one seat: needs a second seat to be a council at all;
-     * - >= 2 seats with an inherited route: the seats fall back to the
-     *   session's model, so the council may be a repeat sample (this is the
-     *   default path — no provider/model is shipped — and the explicit-route
-     *   comparison alone used to stay silent about it);
-     * - >= 2 seats, all explicit and identical: same repeat-sample warning.
-     */
-    function councilWarningKeys(draft) {
-      const seats = COUNCILLOR_ROLE_IDS.filter((roleId) => {
-        const role = draft.roles?.[roleId];
-        return role !== undefined && role.enabled !== false;
-      });
-      const keys = [];
-      if (seats.length === 1) keys.push('councilNeedsSeats');
-      if (seats.length >= MIN_COUNCIL_SEATS) {
-        // "Repeat sample" needs BOTH axes to be identical. Three seats on one
-        // model with three different seat prompts are still correlated samples,
-        // but they are not the same question asked three times — and the plain
-        // warning said exactly that, which made it fire on every default
-        // configuration once roles began inheriting the session model.
-        const prompts = seats.map((roleId) => String(draft.roles[roleId].personaAppend ?? '').trim());
-        const distinctPrompts = prompts.every((prompt) => prompt !== '') && new Set(prompts).size === seats.length;
-        const inherited = seats.filter((roleId) => !draft.roles[roleId].provider || !draft.roles[roleId].model);
-        if (inherited.length > 0) keys.push(distinctPrompts ? 'councilInheritedModelsDistinct' : 'councilInheritedModels');
-        else if (new Set(seats.map((roleId) => `${draft.roles[roleId].provider}/${draft.roles[roleId].model}`)).size === 1) {
-          keys.push(distinctPrompts ? 'councilSameModelDistinct' : 'councilSameModel');
-        }
-      }
-      return keys;
-    }
 
     // Profile management lives behind the /omds RPC (registered by the seeder
     // host half). The card never writes a native preset directory itself — no
@@ -309,7 +313,6 @@ window.__ModuleLoader__.load({
       maxTokensFollowHint: '跟随会话模型时，输出上限由主对话决定；固定模型后留空，则使用该模型自己的默认上限。',
       maxTokensEmptyHint: '留空 = 使用该模型自己的默认上限；只有需要限制输出长度时才填。',
       temperature: '温度',
-      observerLocked: '本版本锁定：待上游支持委派附件转发（deepseek-harness #4297）后重新评估。',
       save: '保存',
       saving: '保存中…',
       saved: '已保存',
@@ -317,7 +320,7 @@ window.__ModuleLoader__.load({
       reset: '恢复默认',
       resetConfirm: '确认恢复默认？',
       resetDone: '已恢复默认',
-      effectiveHint: '模型、思考强度与温度保存后对当前会话立即生效；token 上限与角色启停从新会话开始生效。',
+      effectiveHint: '模型、思考强度与温度保存后对当前会话立即生效；token 上限、技能/工具白名单、禁用工具、MCP 与角色启停从新会话开始生效。',
       readOnly: '当前连接只读，无法在此修改配置。',
       modelsLoading: '模型目录加载中…',
       modelsEmpty: '未发现可用模型：请先在 设置-模型 导入 provider。',
@@ -325,31 +328,28 @@ window.__ModuleLoader__.load({
       currentValueTag: '当前值',
       invalidMaxTokens: '需为正整数',
       invalidTemperature: '需在 0–2 之间',
+      invalidSkills: '技能名需为小写字母/数字/连字符，可用 * 或 !name 排除',
       effortMismatch: '当前模型不支持思考强度「{effort}」：请在下拉中重新选择。',
       roleOracle: '架构 / 攻坚 / 代码审查（只读）',
       roleDesigner: 'UI/UX 与视觉实现（可写）',
       roleFixer: '代码实现、修复与重构（可写）',
-      roleExplorer: '代码库扫描与调研（只读）',
-      roleLibrarian: '外部文档检索（context7 / gh_grep）',
-      roleObserver: '视觉分析（本版锁定）',
-      roleCouncillorAlpha: '议会席位 α（只读评审）',
-      roleCouncillorBeta: '议会席位 β（只读评审）',
-      roleCouncillorGamma: '议会席位 γ（只读评审）',
-      roleCouncil: '议会合成器（无工具，汇总各席位）',
-      councilGroup: 'Council 议会',
-      councilOn: '已启用：{seats}',
-      councilOff: '未启用（至少需要 2 个议员）',
-      councilAutoOn: '随席位自动启用',
-      councilAutoOff: '需要至少 2 个议员',
-      councilNeedsSeats: 'Council 需要至少 2 个议员；只开 1 个时该席位作为普通只读委派使用。',
-      councilInheritedModels: '有席位未配置模型，将继承当前会话模型；若全部继承，议会只是同一模型的重复采样。',
-      councilSameModel: '建议为议员选择不同模型：相同模型的“议会”只是重复采样。',
-      councilInheritedModelsDistinct: '有席位未配置模型，将继承当前会话模型；席位提示词不同、视角有别，但同模型的样本仍高度相关。',
-      councilSameModelDistinct: '各席位提示词不同、视角有别；但相同模型的样本仍高度相关，要真正多模型评审请为席位选择不同模型。',
-      personaAppend: '席位提示词（追加）',
-      personaAppendHint: '留空：由主模型按任务给各席分配视角；填写后该视角固定生效。例如：特别关注并发与失败恢复。',
-      councilPrompt: '合成提示词（追加）',
-      councilPromptHint: '例如：先列出分歧点，再给出结论。',
+      roleExplorer: '代码库检索与外部文档调研（web_search / web_fetch / 只读）',
+      roleFastGeneric: '常规机械命令、git 操作与验证（不改代码）',
+      skillsLabel: '技能白名单（Skills）',
+      skillsHint: '逗号分隔；留空禁用技能。示例：simplify 或 *, !deepwork',
+      toolsLabel: '工具白名单（tools）',
+      toolsHint: '逗号分隔；留空 = 不限制（只按下方禁用列表排除）。一旦填写即为穷举：只有列出的工具可用。示例：read, grep, glob',
+      denyLabel: '额外禁用工具（deny）',
+      denyBaseHint: '追加式：默认已禁用 {tools}，此处无法解除，只能再追加。',
+      denyNoBaseHint: '追加式：该角色默认不禁用任何工具。逗号分隔，示例：bash, web_fetch',
+      mcpsLabel: 'MCP 服务器（mcps）',
+      mcpsHint: '逗号分隔；填写在配置 JSON 的 mcpServers 中已定义的名称。留空 = 不挂载。',
+      invalidTools: '工具名无效：只能使用 read、write、edit、bash、grep 等内置工具名（区分大小写）',
+      invalidMcps: 'MCP 名称未在 mcpServers 中定义',
+      orchestratorSkillsLabel: '编排器技能白名单（Skills）',
+      orchestratorSkillsHint: '主对话可用的技能；默认 *（全部）。示例：*, !deepwork；留空禁用技能。',
+      personaAppend: '追加提示词',
+      personaAppendHint: '可选：追加到该角色系统提示词末尾。例如：始终优先检查边界与错误处理。',
       personaAppendInvalid: '提示词不能包含 {{...}}，且不超过 8000 字符。',
       profile: '委派配置',
       bundledProfile: '极简角色委派',
@@ -410,7 +410,6 @@ window.__ModuleLoader__.load({
       maxTokensFollowHint: 'With an inherited model the main conversation decides the output cap; a pinned model uses the model default when left empty.',
       maxTokensEmptyHint: 'Empty = the model\u2019s own default output cap; fill this only to bound the output.',
       temperature: 'Temperature',
-      observerLocked: 'Locked in this version: re-evaluate once upstream forwards attachments into delegated subagents (deepseek-harness #4297).',
       save: 'Save',
       saving: 'Saving\u2026',
       saved: 'Saved',
@@ -418,7 +417,7 @@ window.__ModuleLoader__.load({
       reset: 'Reset to defaults',
       resetConfirm: 'Reset to defaults?',
       resetDone: 'Reset to defaults',
-      effectiveHint: 'Model, effort and temperature apply to the current session immediately after saving; token budget and role toggles apply to new sessions.',
+      effectiveHint: 'Model, effort and temperature apply to the current session immediately after saving; token budget, skills/tools allowlists, denied tools, MCP servers and role toggles apply to new sessions.',
       readOnly: 'This connection is read-only; configuration cannot be edited here.',
       modelsLoading: 'Loading model catalog\u2026',
       modelsEmpty: 'No models found: import a provider under Settings \u2192 Models first.',
@@ -426,31 +425,28 @@ window.__ModuleLoader__.load({
       currentValueTag: 'Current',
       invalidMaxTokens: 'Must be a positive integer',
       invalidTemperature: 'Must be between 0 and 2',
+      invalidSkills: 'Use kebab-case skill names, "*", or "!name" exclusions',
       effortMismatch: 'This model does not support the reasoning effort "{effort}": pick another level from the list.',
       roleOracle: 'Architecture / hard problems / code review (read-only)',
       roleDesigner: 'UI/UX and visual implementation (writable)',
       roleFixer: 'Code implementation, fixes, and refactoring (writable)',
-      roleExplorer: 'Codebase scan and research (read-only)',
-      roleLibrarian: 'External docs (context7 / gh_grep)',
-      roleObserver: 'Vision analysis (locked this release)',
-      roleCouncillorAlpha: 'Council seat alpha (read-only review)',
-      roleCouncillorBeta: 'Council seat beta (read-only review)',
-      roleCouncillorGamma: 'Council seat gamma (read-only review)',
-      roleCouncil: 'Council synthesizer (no tools, merges the seats)',
-      councilGroup: 'Council',
-      councilOn: 'Active: {seats}',
-      councilOff: 'Off (needs at least 2 seats)',
-      councilAutoOn: 'Auto-enabled by the seats',
-      councilAutoOff: 'Needs at least 2 seats',
-      councilNeedsSeats: 'A council needs at least 2 seats; a single enabled seat runs as an ordinary read-only delegation.',
-      councilInheritedModels: 'Some seats inherit the session model (no provider/model set); if every seat inherits, the council becomes a repeat sample of one model.',
-      councilSameModel: 'Give the seats different models: identical models make the council a repeat sample.',
-      councilInheritedModelsDistinct: 'Some seats inherit the session model. Their seat prompts differ, so the angles do — but samples from one model stay correlated.',
-      councilSameModelDistinct: 'The seat prompts differ, so the angles do; samples from one model still stay correlated. Pick different models for a true multi-model review.',
-      personaAppend: 'Seat prompt (appended)',
-      personaAppendHint: 'Empty: the main model assigns each seat a focus per task; a value here fixes the angle. e.g. Focus on concurrency and failure recovery.',
-      councilPrompt: 'Synthesis prompt (appended)',
-      councilPromptHint: 'e.g. List the disagreements first, then the verdict.',
+      roleExplorer: 'Codebase scan & external docs (web_search / web_fetch / read-only)',
+      roleFastGeneric: 'Routine mechanical commands, git & validation (no code edits)',
+      skillsLabel: 'Skills allowlist',
+      skillsHint: 'Comma-separated; empty disables skills. e.g. simplify or *, !deepwork',
+      toolsLabel: 'Tool allowlist (tools)',
+      toolsHint: 'Comma-separated; empty = unrestricted (only the deny list applies). Once set it is exhaustive: only the listed tools stay available. e.g. read, grep, glob',
+      denyLabel: 'Extra denied tools (deny)',
+      denyBaseHint: 'Additive: {tools} are already denied by default and cannot be lifted here, only extended.',
+      denyNoBaseHint: 'Additive: this role denies no tools by default. Comma-separated, e.g. bash, web_fetch',
+      mcpsLabel: 'MCP servers (mcps)',
+      mcpsHint: 'Comma-separated names defined under mcpServers in the configuration JSON. Empty = none mounted.',
+      invalidTools: 'Unknown tool name: use built-in names such as read, write, edit, bash, grep (case-sensitive)',
+      invalidMcps: 'MCP name is not defined in mcpServers',
+      orchestratorSkillsLabel: 'Orchestrator skills allowlist',
+      orchestratorSkillsHint: 'Skills the main conversation may use; default * (all). e.g. *, !deepwork; empty disables skills.',
+      personaAppend: 'Prompt (appended)',
+      personaAppendHint: 'Optional: appended to this role\u2019s system prompt.',
       personaAppendInvalid: 'Prompt must not contain {{...}} and must stay under 8000 characters.',
       profile: 'Delegation configuration',
       bundledProfile: 'Minimal Role Delegation',
@@ -543,17 +539,36 @@ window.__ModuleLoader__.load({
         const model = presetRole.model ?? baseRole.model;
         const routed = typeof provider === 'string' && provider !== ''
           && typeof model === 'string' && model !== '';
+        const rawSkills = presetRole.skills !== undefined ? presetRole.skills : baseRole.skills;
+        // `deny` is a UNION at runtime (base + user + advanced), so the card
+        // edits only the entries beyond the shipped list and shows the shipped
+        // ones read-only. `tools` and `mcps` replace the list as a whole.
+        const baseDeny = parseSkillsInput(baseRole.deny);
+        const denyExtra = parseSkillsInput(presetRole.deny ?? baseRole.deny).filter((name) => !baseDeny.includes(name));
         roles[roleId] = {
           enabled: presetRole.enabled ?? baseRole.enabled ?? true,
           provider: routed ? provider : undefined,
           model: routed ? model : undefined,
           effort: presetRole.effort ?? baseRole.effort,
+          skills: formatSkillsInput(rawSkills),
+          tools: formatSkillsInput(parseSkillsInput(presetRole.tools !== undefined ? presetRole.tools : baseRole.tools)),
+          denyExtra: formatSkillsInput(denyExtra),
+          baseDeny,
+          mcps: formatSkillsInput(parseSkillsInput(presetRole.mcps !== undefined ? presetRole.mcps : baseRole.mcps)),
           maxTokens: adv.maxTokens,
           temperature: adv.temperature,
           personaAppend: adv.personaAppend,
         };
       }
-      return { preset: presetName, roles };
+      const presetOrch = value?.presets?.[presetName]?.orchestrator ?? {};
+      const baseOrch = basePreset.orchestrator ?? {};
+      const knownMcps = Object.keys({ ...(base?.mcpServers ?? {}), ...(value?.mcpServers ?? {}) });
+      return {
+        preset: presetName,
+        roles,
+        orchestrator: { skills: formatSkillsInput(parseSkillsInput(presetOrch.skills !== undefined ? presetOrch.skills : baseOrch.skills)) },
+        knownMcps,
+      };
     }
 
     /**
@@ -563,14 +578,26 @@ window.__ModuleLoader__.load({
      * for unit tests; pure.
      * @returns ops shaped like the settings mutate contract.
      */
+    function planListField(ops, base, user, path, draftRaw, baseList) {
+      const dList = parseSkillsInput(draftRaw);
+      const bList = baseList ?? parseSkillsInput(getPath(base, path));
+      const uList = getPath(user, path);
+      if (deepEqualJson(dList, bList)) {
+        if (uList !== undefined) ops.push({ op: 'unset', path });
+      } else if (!deepEqualJson(uList, dList)) {
+        ops.push({ op: 'set', path, value: dList });
+      }
+    }
+
     function planUserOps(base, user, draft) {
       const ops = [];
       const presetName = draft.preset;
+      if (draft.orchestrator !== undefined) {
+        planListField(ops, base, user, ['presets', presetName, 'orchestrator', 'skills'], draft.orchestrator.skills);
+      }
       for (const roleId of ROLE_IDS) {
         const d = draft.roles?.[roleId] ?? {};
         for (const field of PRESET_FIELDS) {
-          // council.enabled is derived from the seats; never write it.
-          if (field === 'enabled' && DERIVED_ENABLED_ROLES.has(roleId)) continue;
           const path = ['presets', presetName, roleId, field];
           const dv = d[field];
           const bv = getPath(base, path);
@@ -581,6 +608,14 @@ window.__ModuleLoader__.load({
             ops.push({ op: 'set', path, value: dv });
           }
         }
+        planListField(ops, base, user, ['presets', presetName, roleId, 'skills'], d.skills);
+        planListField(ops, base, user, ['presets', presetName, roleId, 'tools'], d.tools);
+        planListField(ops, base, user, ['presets', presetName, roleId, 'mcps'], d.mcps);
+        // Runtime deny = base ∪ user: the user layer carries only the extras,
+        // so the comparison base is the empty list, never the shipped deny.
+        const shippedDeny = parseSkillsInput(getPath(base, ['presets', presetName, roleId, 'deny']));
+        planListField(ops, base, user, ['presets', presetName, roleId, 'deny'],
+          parseSkillsInput(d.denyExtra).filter((name) => !shippedDeny.includes(name)), []);
         for (const field of ADVANCED_FIELDS) {
           const path = ['advanced', 'roles', roleId, field];
           // The draft holds what the input element reports: a STRING, and ''
@@ -734,6 +769,9 @@ window.__ModuleLoader__.load({
             ...inherited,
             ...compact,
             ...mergedRoles,
+            ...(basePreset.orchestrator !== undefined || inherited.orchestrator !== undefined || config.orchestrator !== undefined
+              ? { orchestrator: { ...(basePreset.orchestrator ?? {}), ...(inherited.orchestrator ?? {}), ...(config.orchestrator ?? {}) } }
+              : {}),
           },
         },
         advanced: {
@@ -867,11 +905,19 @@ window.__ModuleLoader__.load({
         const baseRole = baselineDraft.roles[roleId] ?? {};
         const record = {};
         for (const field of PRESET_FIELDS) {
-          if (field === 'enabled' && DERIVED_ENABLED_ROLES.has(roleId)) continue;
           const value = role[field];
           if (value === undefined || deepEqualJson(value, baseRole[field])) continue;
           record[field] = value;
         }
+        const dSkills = parseSkillsInput(role.skills);
+        const bSkills = parseSkillsInput(baseRole.skills);
+        if (!deepEqualJson(dSkills, bSkills)) record.skills = dSkills;
+        for (const field of ['tools', 'mcps']) {
+          const dList = parseSkillsInput(role[field]);
+          if (!deepEqualJson(dList, parseSkillsInput(baseRole[field]))) record[field] = dList;
+        }
+        const dDeny = parseSkillsInput(role.denyExtra).filter((name) => !(baseRole.baseDeny ?? []).includes(name));
+        if (dDeny.length > 0 && !deepEqualJson(dDeny, parseSkillsInput(baseRole.denyExtra))) record.deny = dDeny;
         if (Object.keys(record).length > 0) out.presets[preset] = { ...(out.presets[preset] ?? {}), [roleId]: record };
         const advanced = {};
         for (const field of ADVANCED_FIELDS) {
@@ -885,6 +931,10 @@ window.__ModuleLoader__.load({
           advanced[field] = value;
         }
         if (Object.keys(advanced).length > 0) out.advanced.roles[roleId] = advanced;
+      }
+      const dOrch = parseSkillsInput(draft?.orchestrator?.skills);
+      if (draft?.orchestrator !== undefined && !deepEqualJson(dOrch, parseSkillsInput(baselineDraft.orchestrator?.skills))) {
+        out.presets[preset] = { ...(out.presets[preset] ?? {}), orchestrator: { skills: dOrch } };
       }
       return out;
     }
@@ -1084,18 +1134,20 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function RoleRow({ roleId, draft, groups, modelsStatus, advOpen, onAdvancedToggle, onChange, t, showSwitch = true, statusText }) {
+    function RoleRow({ roleId, draft, groups, modelsStatus, advOpen, onAdvancedToggle, onChange, t }) {
       const role = draft.roles[roleId];
-      const locked = roleId === 'observer';
       const effortOptions = effortOptionsFor(groups, role.provider, role.model);
       // A switched-off role is never dispatched, so a stale effort its model
-      // cannot take is not an error: observer ships disabled, and letting it
-      // fail this check would lock the whole card on any model without "high".
+      // cannot take is not an error.
       const effortBad = effortGatesSave(role, groups);
       const hintKey = effortHintKey(role);
       const routed = roleRouted(role);
-      const descKey = COUNCIL_DESC_KEYS[roleId] ?? `role${roleId[0].toUpperCase()}${roleId.slice(1)}`;
+      const descKey = ROLE_DESC_KEYS[roleId] ?? `role${roleId[0].toUpperCase()}${roleId.slice(1)}`;
       const invalid = {
+        skills: skillsInputInvalid(role.skills),
+        tools: toolsInputInvalid(role.tools),
+        deny: toolsInputInvalid(role.denyExtra),
+        mcps: mcpsInputInvalid(role.mcps, draft.knownMcps),
         maxTokens: role.maxTokens !== undefined && role.maxTokens !== '' && parseAdvancedNumber(role.maxTokens, 'maxTokens') === null,
         temperature: role.temperature !== undefined && role.temperature !== '' && parseAdvancedNumber(role.temperature, 'temperature') === null,
         personaAppend: personaAppendInvalid(role.personaAppend),
@@ -1105,14 +1157,10 @@ window.__ModuleLoader__.load({
       // advanced toggle — controls align across roles regardless of name length.
       return React.createElement('div', { style: { border: `1px solid ${color.border}`, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 } },
         React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
-          showSwitch
-            ? React.createElement(Switch, {
-              checked: role.enabled !== false, disabled: locked,
-              onChange: () => onChange(roleId, { enabled: !(role.enabled !== false) }), label: `${roleId} ${t('enabled')}`,
-            })
-            : React.createElement('span', {
-              style: { fontSize: 11, lineHeight: '16px', padding: '2px 8px', borderRadius: 999, border: `1px solid ${color.border}`, color: color.secondary, flex: 'none' },
-            }, statusText),
+          React.createElement(Switch, {
+            checked: role.enabled !== false,
+            onChange: () => onChange(roleId, { enabled: !(role.enabled !== false) }), label: `${roleId} ${t('enabled')}`,
+          }),
           React.createElement('span', { style: { fontSize: 13, fontWeight: 600, color: color.text, flex: 'none' } }, roleId),
           React.createElement('span', {
             style: { fontSize: 11, color: color.tertiary, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
@@ -1121,7 +1169,7 @@ window.__ModuleLoader__.load({
         React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
           React.createElement('div', { style: { flex: '1 1 auto', minWidth: 0 } },
             React.createElement(ModelSelect, {
-              groups, status: modelsStatus, provider: role.provider, model: role.model, disabled: locked,
+              groups, status: modelsStatus, provider: role.provider, model: role.model,
               onChange: (provider, model) => onChange(roleId, roleModelPatch(provider, model)), t,
             }),
           ),
@@ -1136,7 +1184,7 @@ window.__ModuleLoader__.load({
             // placeholder exists only for that mismatch: with no mismatch an
             // unset role selects the follow-session option, so the placeholder
             // is neither shown nor selectable.
-            value: effortSelectValue(role, effortBad), disabled: locked, 'aria-label': t('effort'),
+            value: effortSelectValue(role, effortBad), 'aria-label': t('effort'),
             onChange: (e) => onChange(roleId, { effort: e.target.value === '' ? undefined : e.target.value }),
             style: { ...controlStyle, width: 120, flex: 'none' },
           },
@@ -1163,18 +1211,16 @@ window.__ModuleLoader__.load({
         hintKey ? React.createElement('div', { style: { fontSize: 11, lineHeight: '16px', color: color.tertiary } }, t(hintKey)) : null,
         effortBad ? React.createElement('div', { style: { fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-state-error-primary)' } },
           t('effortMismatch').replace('{effort}', String(role.effort))) : null,
-        locked ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12 } },
-          renderIcon(ui, ICON_WARNING, { size: 14 }), t('observerLocked')) : null,
         advOpen ? React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: `1px solid ${color.border}`, paddingTop: 8 } },
           React.createElement('div', { style: { display: 'flex', gap: 12 } },
             React.createElement(Field, { label: t('maxTokens') },
               React.createElement(ui.Input, {
-                value: role.maxTokens ?? '', placeholder: ' ', inputMode: 'numeric', disabled: locked || !routed,
+                value: role.maxTokens ?? '', placeholder: ' ', inputMode: 'numeric', disabled: !routed,
                 onChange: (e) => onChange(roleId, { maxTokens: e.target.value }), style: controlStyle,
               })),
             React.createElement(Field, { label: t('temperature') },
               React.createElement(ui.Input, {
-                value: role.temperature ?? '', placeholder: ' ', inputMode: 'decimal', disabled: locked,
+                value: role.temperature ?? '', placeholder: ' ', inputMode: 'decimal',
                 onChange: (e) => onChange(roleId, { temperature: e.target.value }), style: controlStyle,
               })),
           ),
@@ -1183,13 +1229,33 @@ window.__ModuleLoader__.load({
             : (role.maxTokens === undefined || role.maxTokens === '')
               ? React.createElement('span', { style: { fontSize: 11, lineHeight: '16px', color: color.tertiary } }, t('maxTokensEmptyHint'))
               : null,
-          COUNCIL_ROLE_IDS.includes(roleId) ? React.createElement(Field, {
-            label: t(roleId === COUNCIL_ROLE_ID ? 'councilPrompt' : 'personaAppend'),
-            grow: false,
+          React.createElement(Field, { label: t('skillsLabel'), hint: t('skillsHint'), grow: false },
+            React.createElement(ui.Input, {
+              value: role.skills ?? '', placeholder: ' ',
+              onChange: (e) => onChange(roleId, { skills: e.target.value }), style: controlStyle,
+            })),
+          React.createElement(Field, { label: t('toolsLabel'), hint: t('toolsHint'), grow: false },
+            React.createElement(ui.Input, {
+              value: role.tools ?? '', placeholder: ' ',
+              onChange: (e) => onChange(roleId, { tools: e.target.value }), style: controlStyle,
+            })),
+          React.createElement(Field, {
+            label: t('denyLabel'), grow: false,
+            hint: (role.baseDeny?.length > 0 ? t('denyBaseHint').replace('{tools}', role.baseDeny.join(', ')) : t('denyNoBaseHint')),
           },
+            React.createElement(ui.Input, {
+              value: role.denyExtra ?? '', placeholder: ' ',
+              onChange: (e) => onChange(roleId, { denyExtra: e.target.value }), style: controlStyle,
+            })),
+          React.createElement(Field, { label: t('mcpsLabel'), hint: t('mcpsHint'), grow: false },
+            React.createElement(ui.Input, {
+              value: role.mcps ?? '', placeholder: ' ',
+              onChange: (e) => onChange(roleId, { mcps: e.target.value }), style: controlStyle,
+            })),
+          React.createElement(Field, { label: t('personaAppend'), hint: t('personaAppendHint'), grow: false },
             React.createElement('textarea', {
               value: role.personaAppend ?? '', rows: 3,
-              placeholder: t(roleId === COUNCIL_ROLE_ID ? 'councilPromptHint' : 'personaAppendHint'), disabled: locked,
+              placeholder: ' ',
               onChange: (e) => onChange(roleId, { personaAppend: e.target.value === '' ? undefined : e.target.value }),
               // controlStyle carries `height: 30` (single-line) and a
               // content-box width of 100%: the box would both hug the top and
@@ -1198,9 +1264,11 @@ window.__ModuleLoader__.load({
                 ...controlStyle, height: 'auto', padding: '6px 8px', boxSizing: 'border-box',
                 minHeight: 56, resize: 'vertical', fontFamily: 'inherit', width: '100%',
               },
-            })) : null,
-          (invalid.maxTokens || invalid.temperature || invalid.personaAppend) ? React.createElement('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } },
-            invalid.personaAppend ? t('personaAppendInvalid') : invalid.maxTokens ? t('invalidMaxTokens') : t('invalidTemperature')) : null,
+            })),
+          (invalid.skills || invalid.tools || invalid.deny || invalid.mcps || invalid.maxTokens || invalid.temperature || invalid.personaAppend)
+            ? React.createElement('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } },
+              invalid.skills ? t('invalidSkills') : invalid.tools || invalid.deny ? t('invalidTools') : invalid.mcps ? t('invalidMcps') : invalid.personaAppend ? t('personaAppendInvalid') : invalid.maxTokens ? t('invalidMaxTokens') : t('invalidTemperature'))
+            : null,
           React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12, background: color.warnBg, borderRadius: 8, padding: '6px 8px' } },
             renderIcon(ui, ICON_WARNING, { size: 14 }), t('advancedWarn')),
         ) : null,
@@ -1356,16 +1424,18 @@ window.__ModuleLoader__.load({
       const dirty = isBundledProfile
         ? ops.length > 0
         : draft !== undefined && !deepEqualJson(draft, baseline);
-      const invalid = ROLE_IDS.some((roleId) => {
+      const invalid = skillsInputInvalid(current.orchestrator?.skills) || ROLE_IDS.some((roleId) => {
         const role = current.roles[roleId];
-        return parseAdvancedNumber(role.maxTokens, 'maxTokens') === null
+        return skillsInputInvalid(role.skills)
+          || toolsInputInvalid(role.tools)
+          || toolsInputInvalid(role.denyExtra)
+          || mcpsInputInvalid(role.mcps, current.knownMcps)
+          || parseAdvancedNumber(role.maxTokens, 'maxTokens') === null
           || parseAdvancedNumber(role.temperature, 'temperature') === null
           || personaAppendInvalid(role.personaAppend)
           // A stored effort the selected model cannot take (e.g. flash+max)
           // blocks saving until it is reselected — but only for a role that
-          // will be dispatched. A disabled role never sends its effort, so
-          // failing here (observer ships disabled) would lock the whole card
-          // on any model that does not offer that level.
+          // will be dispatched.
           || effortGatesSave(role, models.groups);
       });
 
@@ -1373,6 +1443,12 @@ window.__ModuleLoader__.load({
         setDraft((previous) => {
           const next = previous ?? buildDraft(editEffective, editEffective?.advanced, base);
           return { ...next, roles: { ...next.roles, [roleId]: { ...next.roles[roleId], ...patch } } };
+        });
+      };
+      const changeOrchestrator = (patch) => {
+        setDraft((previous) => {
+          const next = previous ?? buildDraft(editEffective, editEffective?.advanced, base);
+          return { ...next, orchestrator: { ...next.orchestrator, ...patch } };
         });
       };
       const toggleAdvanced = (roleId) => {
@@ -1722,45 +1798,11 @@ window.__ModuleLoader__.load({
         }),
       );
 
-      const enabledSeats = COUNCILLOR_ROLE_IDS.filter((roleId) => {
-        const role = current.roles[roleId];
-        return role !== undefined && role.enabled !== false;
-      });
-      const councilOn = enabledSeats.length >= MIN_COUNCIL_SEATS;
-      const councilStatusText = councilOn
-        ? t('councilOn').replace('{seats}', enabledSeats.map((roleId) => roleId.replace('councillor-', '')).join(', '))
-        : t('councilOff');
-      const councilWarnings = councilWarningKeys(current).map((key) => t(key));
-      // observer is force-disabled (no attachment forwarding yet) and parked
-      // last; the Council group takes its previous position above it.
-      const upstreamRows = UPSTREAM_ROLE_IDS.filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
+      const roleRows = ROLE_IDS.map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,
       }));
-      const observerRow = React.createElement(RoleRow, {
-        key: 'observer', roleId: 'observer', draft: current, groups: models.groups, modelsStatus: models.status,
-        advOpen: expanded.observer === true,
-        onAdvancedToggle: () => toggleAdvanced('observer'), onChange: changeRole, t,
-      });
-      const councilRows = COUNCIL_ROLE_IDS.map((roleId) => React.createElement(RoleRow, {
-        key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
-        advOpen: expanded[roleId] === true,
-        onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,
-        // The synthesizer has no switch: it follows the seats. The row only
-        // configures its model/effort/prompt and shows the derived state.
-        showSwitch: roleId !== COUNCIL_ROLE_ID,
-        statusText: councilOn ? t('councilAutoOn') : t('councilAutoOff'),
-      }));
-      const councilGroup = React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-        React.createElement('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 } },
-          React.createElement('span', { style: { fontSize: 13, fontWeight: 600, color: color.text, flex: 'none' } }, t('councilGroup')),
-          React.createElement('span', { style: { fontSize: 11, color: councilOn ? color.secondary : color.tertiary, minWidth: 0 } }, councilStatusText),
-        ),
-        ...councilWarnings.map((text, index) => React.createElement('div', { key: 'warn-' + index, style: { fontSize: 11, lineHeight: '16px', color: color.warn } }, text)),
-        ...councilRows,
-      );
-      const roleRows = [...upstreamRows, councilGroup, observerRow];
 
       // The profile strip lives at the top of the expanded card: choosing a
       // profile only changes WHAT is edited; the session is untouched.
@@ -1909,6 +1951,14 @@ window.__ModuleLoader__.load({
         actions,
         React.createElement('div', { style: { display: 'flex', gap: 6, fontSize: 12, color: color.secondary, background: color.hover, borderRadius: 8, padding: '6px 8px' } },
           t('orchestratorNote')),
+        React.createElement(Field, { label: t('orchestratorSkillsLabel'), hint: t('orchestratorSkillsHint'), grow: false },
+          React.createElement(ui.Input, {
+            value: current.orchestrator?.skills ?? '', placeholder: ' ',
+            onChange: (e) => changeOrchestrator({ skills: e.target.value }), style: controlStyle,
+          })),
+        skillsInputInvalid(current.orchestrator?.skills)
+          ? React.createElement('span', { style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } }, t('invalidSkills'))
+          : null,
         roleRows,
         !writable ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12 } },
           renderIcon(ui, ICON_WARNING, { size: 14 }), t('readOnly')) : null,
@@ -1976,7 +2026,13 @@ window.__ModuleLoader__.load({
     exports.initialProfileRoster = initialProfileRoster;
     exports.normalizeProfileRoster = normalizeProfileRoster;
     exports.mergeProfileConfig = mergeProfileConfig;
-    exports.councilWarningKeys = councilWarningKeys;
+    exports.ROLE_IDS = ROLE_IDS;
+    exports.parseSkillsInput = parseSkillsInput;
+    exports.formatSkillsInput = formatSkillsInput;
+    exports.skillsInputInvalid = skillsInputInvalid;
+    exports.toolsInputInvalid = toolsInputInvalid;
+    exports.mcpsInputInvalid = mcpsInputInvalid;
+    exports.KNOWN_TOOLS = KNOWN_TOOLS;
     exports.validateProfileName = validateProfileName;
     exports.draftToConfig = draftToConfig;
     exports.createProfileAdapter = createProfileAdapter;

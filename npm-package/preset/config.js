@@ -15,12 +15,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readHostConfig } from '../lib/config-settings.js';
-import {
-  COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, UPSTREAM_ROLE_IDS,
-  isCouncilRoleId,
-} from './role-ids.js';
+import { ROLE_IDS } from './role-ids.js';
+import { validateSkillGrants } from './role-skills.js';
 
-export { COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, UPSTREAM_ROLE_IDS, isCouncilRoleId };
+export { ROLE_IDS };
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const USER_CONFIG_NAME = 'oh-my-dsh-slim.json';
@@ -55,26 +53,21 @@ const RUNTIME_DEFAULTS = {
   designer: { temperature: 0.7 },
   fixer: { temperature: 0.2 },
   explorer: { temperature: 0.1 },
-  librarian: { temperature: 0.1 },
-  observer: { temperature: 0.1 },
-  'councillor-alpha': { temperature: 0.1 },
-  'councillor-beta': { temperature: 0.1 },
-  'councillor-gamma': { temperature: 0.1 },
-  council: { temperature: 0.1 },
+  'fast-generic': { temperature: 0.1 },
 };
 
 const TOOL_NAMES = new Set([
   'read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
   'web_search', 'web_fetch', 'skill', 'job_kill', 'job_list', 'job_output',
-  'todo_write', 'ask_user_question', 'present',
+  'todo_write', 'ask_user_question', 'present', 'working_directory',
+  // Delegation surface. Roles deny it by default (see defaults.json): a
+  // specialist must not start lanes of its own, and naming the tools here is
+  // what lets a user deny or allow them explicitly.
+  'subagent', 'subagent_fork', 'subagent_oracle', 'subagent_designer',
+  'subagent_fixer', 'subagent_explorer', 'subagent_fast_generic',
+  'subagent_result', 'send_message', 'interrupt_agent', 'list_agents',
+  'wait_agent', 'workflow',
 ]);
-
-// Roles force-disabled in this preset version. observer stays closed until the
-// harness can forward message attachments into delegated subagent contexts:
-// pasted images are gated on the MAIN model's vision capability at send time,
-// so a pasted image can neither reach a non-vision main model nor be handed to
-// observer (delegation prompts are text-only).
-const FORCE_DISABLED_ROLES = new Set(['observer']);
 
 /** Half-route notices already reported. loadConfig() runs for every delegated
  * request, so a malformed route must be reported once, not once per turn. */
@@ -101,7 +94,6 @@ const profileContexts = new WeakMap();
 export function bindProfileContext(ctx, profileId) {
   if (profileId !== undefined) profileContexts.set(ctx, profileId);
 }
-
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -181,6 +173,7 @@ function mergeRole(roleId, base, override, advanced) {
     ...(override ?? {}),
     ...(advanced ?? {}),
     ...(override?.mcps === undefined && advanced?.mcps === undefined ? { mcps: [...(base?.mcps ?? [])] } : {}),
+    ...(override?.skills === undefined && advanced?.skills === undefined ? { skills: [...(base?.skills ?? [])] } : {}),
     ...(deny.length > 0 ? { deny } : {}),
   };
   // An empty tools list means the same as "not configured" (deny-only), but an
@@ -200,14 +193,6 @@ function mergeRole(roleId, base, override, advanced) {
     delete merged.model;
   }
   if (merged.enabled === undefined) merged.enabled = true;
-  if (FORCE_DISABLED_ROLES.has(roleId)) {
-    if (merged.enabled === true) {
-      process.stderr.write(
-        'oh-my-dsh-slim: role "' + roleId + '" is force-disabled in this preset version (message attachments cannot be forwarded to subagents yet); ignoring enabled:true' + String.fromCharCode(10),
-      );
-    }
-    merged.enabled = false;
-  }
   return merged;
 }
 
@@ -245,12 +230,7 @@ function validateRole(roleId, role, servers) {
   if (role.mcps !== undefined && (!Array.isArray(role.mcps) || role.mcps.some((name) => typeof name !== 'string' || !servers[name]))) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.mcps references an unknown MCP server');
   }
-  // Council roles are read-only (seats) or tool-less (synthesizer). MCP tools
-  // are appended to the child assembly by role-mcp.js outside tools.restrict,
-  // so a configured mcps list would bypass that boundary entirely.
-  if (isCouncilRoleId(roleId) && Array.isArray(role.mcps) && role.mcps.length > 0) {
-    throw new Error('oh-my-dsh-slim: ' + roleId + '.mcps is not supported: council roles cannot mount MCP tools (they would bypass the read-only/synthesis-only restriction)');
-  }
+  validateSkillGrants(roleId, role.skills);
   if (role.personaAppend !== undefined && typeof role.personaAppend !== 'string') {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.personaAppend must be a string');
   }
@@ -265,24 +245,6 @@ function validateRole(roleId, role, servers) {
       throw new Error('oh-my-dsh-slim: ' + roleId + '.personaAppend must not contain {{...}}: role persona text is rendered literally');
     }
   }
-}
-
-/**
- * The council seats enabled in a merged roles map, in seat order.
- * @param roles - the effective roles map (`loadConfig().roles`).
- */
-export function councilSeats(roles) {
-  return COUNCILLOR_ROLE_IDS.filter((roleId) => roles?.[roleId]?.enabled === true);
-}
-
-/**
- * Whether the council is active: MIN_COUNCIL_SEATS seats are enabled. One seat
- * is an ordinary read-only delegation, not a council; the synthesizer mounts
- * only when this returns true.
- * @param roles - the effective roles map (`loadConfig().roles`).
- */
-export function councilActive(roles) {
-  return councilSeats(roles).length >= MIN_COUNCIL_SEATS;
 }
 
 /**
@@ -323,17 +285,23 @@ export function loadConfig(ctx) {
     roles[roleId] = mergeRole(roleId, defaultPreset?.[roleId], userRoles[roleId], advancedRoles[roleId]);
     validateRole(roleId, roles[roleId], servers);
   }
-  // The synthesizer has no user-facing switch: it is active exactly when at
-  // least MIN_COUNCIL_SEATS seats are. Derive AFTER the merge so every channel
-  // (card, named profile, JSON file) yields the same effective document.
-  roles[COUNCIL_ROLE_ID] = { ...roles[COUNCIL_ROLE_ID], enabled: councilActive(roles) };
+  const factoryOrch = defaults.presets?.[defaults.preset]?.orchestrator ?? {};
+  const baseOrch = defaultPreset?.orchestrator ?? {};
+  const userOrch = userRoles.orchestrator ?? {};
+  const orchestrator = {
+    ...factoryOrch,
+    ...baseOrch,
+    ...userOrch,
+    ...(userOrch.skills === undefined ? { skills: [...(baseOrch.skills ?? factoryOrch.skills ?? ['*'])] } : {}),
+  };
+  validateSkillGrants('orchestrator', orchestrator.skills);
   return freeze({
     source,
     preset: user.preset ?? defaults.preset,
     profileId: snapshot === undefined ? undefined : (namedId ?? basename(profileSnapshotDir())),
     servers: clone(servers),
     roles,
-    orchestrator: { ...(defaultPreset?.orchestrator ?? {}), ...(userRoles.orchestrator ?? {}) },
+    orchestrator,
   });
 }
 
@@ -350,6 +318,12 @@ export function validateConfigDocument(doc) {
       ...(userRoles[roleId] ?? {}),
       ...(doc.advanced?.roles?.[roleId] ?? {}),
     }, servers);
+  }
+  if (userRoles.orchestrator !== undefined) {
+    if (!userRoles.orchestrator || typeof userRoles.orchestrator !== 'object' || Array.isArray(userRoles.orchestrator)) {
+      throw new Error('oh-my-dsh-slim: orchestrator must be an object');
+    }
+    validateSkillGrants('orchestrator', userRoles.orchestrator.skills);
   }
 }
 

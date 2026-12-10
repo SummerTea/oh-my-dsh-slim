@@ -4,6 +4,54 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0] — Five roles, bundled skills, tools/MCP in the card
+
+**Breaking.** Role roster and defaults change; configs naming removed roles keep loading.
+
+- **Five roles.** `oracle`, `designer`, `fixer`, `explorer`, `fast-generic`. `librarian` is merged into
+  `explorer`; `observer` and the whole Council (`council-mode.js`, `councillor-*`, their tests and
+  smokes) are removed. Config keys for removed roles (`librarian`, `observer`, `councillor-*`,
+  `council`) are ignored silently, not rejected. `fast-generic` (from upstream's author preset) is
+  read-only plus shell, denying `edit`/`write` by default.
+- **Prompts follow oh-my-opencode-slim v3.0.9**, adapted to DSH template-variable discipline.
+- **No default MCP servers.** `context7` and `gh_grep` are gone from `defaults.json`; roles use
+  `web_search` / `web_fetch`. `mcpServers` stays user-defined.
+- **Nine bundled skills** (`ai-estimates`, `clonedeps`, `codemap`, `deanchor`, `deepwork`,
+  `simplify`, `step-back`, `verification-planning`, `worktrees`) mount at rank 600 only inside the
+  built-in preset scope; custom profiles strip the mounting row. `reflect` and the upstream
+  `oh-my-opencode-slim` skill are not ported.
+- **Per-role skill allowlists** (`skills`) via child-scope shadowing. Defaults: orchestrator `["*"]`,
+  oracle `["simplify"]`, everyone else `[]` (and the `skill` tool is denied).
+- **Security: empty allowlists now shadow every skill.** The host's `/name` gesture scans every user
+  text block of a child and checks only `userInvocable`, ignoring tool restrictions, so a delegation
+  prompt containing `/deepwork` could inject a skill into a role that had none. Roles and the
+  orchestrator with an empty grant list now get the shadow layer too. A skills service that cannot
+  install it fails the delegation instead of running unfiltered.
+- **Settings card.** Per-role Advanced section edits `tools` (whole-list allowlist), extra `deny`
+  (additive: the runtime unions it with the shipped list, so shipped entries are shown read-only),
+  and `mcps` (validated against `mcpServers`); a new field edits the orchestrator's `skills`.
+- **Removed `legacy/v0.5.3/`** and its archive tests and fixtures.
+
+Verification against the installed desktop host (DSH 0.2.2-rc.5, isolated `DSH_HOME`, no desktop
+profile touched):
+
+- T0 static gate, including the host-row audit (13 identical, 3 listed divergences, 5 listed
+  absences, 1 host default-off).
+- Unit/contract suite: **162 tests, 156 passed, 0 failed, 6 skipped** (the six installed-host cases
+  skip only when `DSH_HOST_REFERENCE_DIR` is absent; they pass with a reference host present).
+- Installed-host smokes, all green: `host-smoke`, `role-composition-smoke`, `model-switch-smoke`,
+  `real-role-row-smoke`, `web-host-smoke`.
+- **Real-model delegation** (`test/real-model-delegation.cjs`, opt-in): one live `fast-generic` child
+  ran an actual model turn — the role persona and the restricted tool surface reached it, the child
+  settled, and its answer came back. The smoke that first exercised this found the hole this release
+  closes: in a base (non-web) composition a `fast-generic` child still held `subagent`,
+  `subagent_fork`, `subagent_fast_generic` and `workflow`, so the delegation surface is now denied
+  for every role by default.
+- Not verified here: per-role skill shadowing on a live child. It is covered by the unit suite's
+  scoped-registry harness; an attempt to assert it inside the base composition measured an empty
+  catalog for every scope (base mounts its own skill rows process-wide), so that measurement says
+  nothing about the preset's own composition.
+
 ## [0.8.10] — DSH 0.2.2-rc.2–rc.4: children are named, not numbered
 
 0.8.9 verified the 0.2.2 core on rc.1 only. From 0.2.2-rc.2 the host changed the delegation

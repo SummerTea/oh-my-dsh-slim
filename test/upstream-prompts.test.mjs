@@ -1,218 +1,188 @@
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { upstream as readUpstream } from './upstream-baseline.mjs';
-import yaml from 'js-yaml';
-import { plugins, definition, parsePlanSection } from '../npm-package/preset/preset.js';
-import { ROLE_TABLE, composeRolePersona, patchedContext, resolveRole } from '../npm-package/preset/roles.js';
-import { UPSTREAM_ROLE_IDS } from '../npm-package/preset/role-ids.js';
-import { roleDescription } from '../npm-package/preset/role-wording.js';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// Read the byte-verified immutable upstream source, never the fork's current copy.
-const upstreamYaml = readUpstream('agent.cordis.yml');
-const schema = yaml.DEFAULT_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js', {
-  kind: 'scalar', construct: expression => ({ __jsExpr: expression }),
-}));
-const upstream = yaml.load(upstreamYaml, { schema });
-const flatten = rows => rows.flatMap(row => [row, ...(row.group ? flatten(row.config) : [])]);
-const current = flatten(plugins);
-const row = id => current.find(entry => entry.id === id);
-const original = id => upstream.find(entry => entry.id === id);
+import { ROLE_IDS } from '../npm-package/preset/role-ids.js';
+import * as presetMod from '../npm-package/preset/preset.js';
+import * as configMod from '../npm-package/preset/config.js';
 
-test('preset metadata exactly matches the upstream preset declaration', () => {
-  const metadata = yaml.load(readUpstream('preset.yml'));
-  for (const field of ['name', 'description', 'order']) assert.equal(definition[field], metadata[field]);
-});
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const defaults = JSON.parse(
+  readFileSync(join(ROOT, 'npm-package', 'preset', 'defaults.json'), 'utf8'),
+);
 
-test('native model-facing tool composition matches upstream without optional new tools', () => {
-  const isNative = entry => entry.name.startsWith('@deepseek-ai/');
-  // Persona is asserted separately (only its platform-shell suffix is added).
-  // tool-web and tool-subagent-control are asserted separately too: their
-  // configs deliberately differ from the upstream text, see below.
-  const separatelyAsserted = new Set(['persona', 'tool-web', 'tool-subagent-control']);
-  const normalized = rows => flatten(rows).filter(isNative).map(entry => ({
-    id: entry.id, name: entry.name,
-    ...(entry.disabled === undefined ? {} : { disabled: entry.disabled }),
-    ...(separatelyAsserted.has(entry.id) || entry.config === undefined ? {} : { config: entry.config }),
-  })).sort((a, b) => a.id.localeCompare(b.id));
-  assert.deepEqual(normalized(plugins), normalized(upstream));
-  // Upstream 0.5.3 carried fetch:false, but that declaration was inert on that
-  // host: the host plane's own tool-web row (fetch:true) won, and production ran
-  // with web_fetch (measured 18 -> 2 web_search calls per librarian run). A
-  // declarative preset row is a definition, not a patch, so the same value now
-  // disables web_fetch outright in web mode. Keep the effective 0.5.3 behavior,
-  // not the dead declaration.
-  assert.deepEqual(row('tool-web').config, { fetch: true, searchTimeoutMs: 60000 });
-  // Deliberate divergence from the stock composition: 0.2.2-rc.2 turns the
-  // host base's own control row to interrupt:false, while this preset's
-  // persona and early-close ledger contract around interrupt_agent.
-  assert.deepEqual(row('tool-subagent-control').config, { interrupt: true });
-  for (const id of ['skill-filesystem', 'tool-skill', 'command-goal', 'present', 'tool-plugin-manager', 'tool-subagent-fork']) {
-    assert.equal(row(id), undefined, 'not an upstream tool: ' + id);
+function templateVariables(text) {
+  const vars = [];
+  for (const m of String(text).matchAll(/\{\{([^}]+)\}\}/g)) {
+    vars.push(m[1].trim());
   }
-  assert.deepEqual(row('tool-bash').disabled, original('tool-bash').disabled);
-  assert.deepEqual(row('tool-pwsh').disabled, original('tool-pwsh').disabled);
-  assert.deepEqual(row('planning').isolate, original('planning').isolate);
-  assert.deepEqual(row('compaction').isolate, original('compaction').isolate);
-  assert.deepEqual(row('delegation').isolate, { workflowEngine: true });
-});
-
-test('main persona follows the 0.2.1 prompt contract, not the 0.5.3 cwd opener', () => {
-  // Deliberate override (0.7.0): 0.2.1 removed the `run_in_background`
-  // parameter, so the shared prompt describes the behavior instead of naming an
-  // argument the tool no longer exposes. 0.2.1 also interpolates prompt text
-  // strictly and registers only `provider` and `model`, so the 0.5.3 opener's
-  // `{{cwd}}` would abort every turn there; the host now delivers the working
-  // directory as required context instead. Everything else stays byte-identical.
-  const upstream = original('persona').config.prefix;
-  const upstreamOpener =
-    'You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.';
-  const hostOpener = 'You are a coding agent powered by the {{model}} model.';
-  const withParameter =
-    'Pass run_in_background: false only when the user explicitly asked to wait in place (e.g. "directly wait for it") and you have exactly this one item — a foreground run LOCKS this conversation until the child returns and makes the child one-shot (no send_message follow-up, no carried context).';
-  const withoutParameter =
-    'Wait in place only when the user explicitly asked to wait (e.g. "directly wait for it") and you have exactly this one item; when the tool offers a foreground/one-shot choice, that run LOCKS this conversation until the child returns and makes the child one-shot (no send_message follow-up, no carried context).';
-  assert.ok(upstream.startsWith(upstreamOpener), 'upstream opener moved; update the documented override');
-  assert.ok(upstream.includes(withParameter), 'upstream sentence moved; update the documented override');
-  assert.equal(row('persona').config.prefix,
-    upstream.replace(upstreamOpener, hostOpener).replace(withParameter, withoutParameter));
-  assert.equal(row('persona').config.suffix,
-    'On Windows, references to bash/Bash above mean the native pwsh tool; elsewhere they mean bash.');
-});
-
-test('every prompt variable in the preset is one the 0.2.1 renderer registers', () => {
-  // 0.2.1 throws on an unknown `{{name}}` at assembly time, which fails the whole
-  // turn; a string copied from an older host (e.g. `{{cwd}}`) is not inert.
-  const allowed = new Set(['provider', 'model']);
-  const found = [];
-  const walk = (value, where) => {
-    if (typeof value === 'string') {
-      for (const match of value.matchAll(/\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}/g)) found.push([where, match[1]]);
-      return;
-    }
-    if (Array.isArray(value)) return value.forEach((entry, index) => walk(entry, where + '[' + index + ']'));
-    if (value && typeof value === 'object') {
-      for (const [key, entry] of Object.entries(value)) walk(entry, where + '.' + key);
-    }
-  };
-  walk(plugins, 'plugins');
-  assert.ok(found.length > 0, 'the persona interpolates the model id; an empty walk means the scanner broke');
-  for (const [where, name] of found) {
-    assert.ok(allowed.has(name), `${where} references {{${name}}}, which the 0.2.1 renderer does not register`);
-  }
-});
-
-// The six upstream roles stay byte-identical to 0.5.3. Council roles are a
-// 0.8.0 addition with no upstream row; they get dedicated assertions below.
-for (const roleId of UPSTREAM_ROLE_IDS) {
-  test(roleId + ' persona and role description exactly match upstream', () => {
-    const id = 'tool-subagent-' + roleId;
-    const body = row(id).config.definition.persona;
-    assert.equal(body, original(id).config.persona);
-    assert.equal(ROLE_TABLE[roleId].description, original(id).config.description);
-    assert.equal(composeRolePersona(roleId, body, 'user append'),
-      'Internal role id: oh-my-dsh-slim-role:' + roleId + '.\n\n' + original(id).config.persona + '\n\nuser append');
-    assert.equal(row(id).config.provider, 'spawn');
-    assert.equal(row(id).config.backgroundMode, 'continuable');
-    assert.equal(row(id).config.maxDepth, 1);
-  });
+  return vars;
 }
 
-for (const roleId of ['councillor-alpha', 'councillor-beta', 'councillor-gamma']) {
-  test(roleId + ' is a read-only council seat with its own tool row', () => {
-    const id = 'tool-subagent-' + roleId;
-    const body = row(id).config.definition.persona;
-    assert.ok(body.includes('You are a councillor in a multi-model council.'), roleId + ': councillor persona');
-    assert.ok(body.includes('read-only access to the codebase'), roleId + ': read-only facts');
-    assert.ok(body.includes('cannot see the other councillors'), roleId + ': independence');
-    assert.deepEqual(ROLE_TABLE[roleId].fixedAllow, ['read', 'glob', 'grep'], roleId + ': permission ceiling');
-    assert.equal(row(id).config.provider, 'spawn');
-    assert.equal(row(id).config.backgroundMode, 'continuable');
-    assert.equal(row(id).config.maxDepth, 1);
-  });
-}
-
-test('council synthesizer is tool-less and fixes the report shape', () => {
-  const body = row('tool-subagent-council').config.definition.persona;
-  assert.ok(body.includes('You have NO tools'), 'synthesizer declares no tools');
-  assert.ok(body.includes('## Council Response'), 'first report section');
-  assert.ok(body.includes('## Per-Councillor Details'), 'per-seat section');
-  assert.ok(body.includes('## Council Summary'), 'summary section');
-  assert.ok(body.includes('Consensus Level: unanimous | majority | split'), 'consensus vocabulary');
-  assert.ok(body.includes('single-view report, not a consensus'), 'single-response degradation');
-  assert.equal(ROLE_TABLE.council.synthesisOnly, true, 'synthesisOnly flag drives the empty filter');
-  assert.equal(row('tool-subagent-council').config.provider, 'spawn');
-  assert.equal(row('tool-subagent-council').config.maxDepth, 1);
+test('role roster has the five canonical v3.0.9 + fast-generic roles and drops removed roles', () => {
+  assert.deepEqual([...ROLE_IDS], ['oracle', 'designer', 'fixer', 'explorer', 'fast-generic']);
+  assert.equal(ROLE_IDS.includes('librarian'), false);
+  assert.equal(ROLE_IDS.includes('observer'), false);
+  assert.equal(ROLE_IDS.includes('council'), false);
+  assert.equal(ROLE_IDS.includes('councillor-alpha'), false);
 });
 
-test('user role route and persona append precede row agent options without changing the role body', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'omds-upstream-prompts-'));
-  const file = join(directory, 'config.json');
-  const previous = process.env.OH_MY_DSH_SLIM_CONFIG;
-  try {
-    writeFileSync(file, JSON.stringify({ roles: { fixer: {
-      provider: 'user-provider', model: 'user-model', maxTokens: 1234, personaAppend: 'User appendix.',
-    } } }));
-    process.env.OH_MY_DSH_SLIM_CONFIG = file;
-    const resolved = resolveRole({ ...row('tool-subagent-fixer').config,
-      agentOptions: { provider: 'row-provider', model: 'row-model', maxTokens: 9876 },
-    });
-    assert.equal(resolved.agentOptions.provider, 'user-provider');
-    assert.equal(resolved.agentOptions.model, 'user-model');
-    assert.equal(resolved.agentOptions.maxTokens, 1234);
-    assert.equal(resolved.persona, 'Internal role id: oh-my-dsh-slim-role:fixer.\n\n' +
-      original('tool-subagent-fixer').config.persona + '\n\nUser appendix.');
-  } finally {
-    if (previous === undefined) delete process.env.OH_MY_DSH_SLIM_CONFIG;
-    else process.env.OH_MY_DSH_SLIM_CONFIG = previous;
-    rmSync(directory, { recursive: true, force: true });
+test('defaults.json ships 5 roles with web-first explorer defaults (no bundled remote MCPs), oracle simplify skill, and no pinned routes or maxTokens', () => {
+  const presetDefaults = defaults.presets?.['my-dsh-normal'];
+  assert.ok(presetDefaults, 'presets.my-dsh-normal must exist');
+  assert.deepEqual(Object.keys(presetDefaults).sort(), ['orchestrator', ...ROLE_IDS].sort());
+
+  assert.deepEqual(defaults.mcpServers, {});
+  assert.deepEqual(presetDefaults.orchestrator?.skills, ['*']);
+  assert.deepEqual(presetDefaults.oracle.skills, ['simplify']);
+  assert.deepEqual(presetDefaults.explorer.mcps, []);
+
+  for (const roleId of ROLE_IDS) {
+    const role = presetDefaults[roleId];
+    assert.equal(role.provider, undefined, `${roleId} must not ship a pinned provider`);
+    assert.equal(role.model, undefined, `${roleId} must not ship a pinned model`);
+    assert.equal(role.effort, undefined, `${roleId} must not ship a pinned effort`);
+    assert.equal(role.maxTokens, undefined, `${roleId} must not ship a maxTokens cap`);
+    assert.equal(
+      Array.isArray(role.deny) && role.deny.includes('skill'),
+      false,
+      `${roleId} must not statically lock 'skill' in defaults.json deny`,
+    );
+    if (roleId !== 'oracle') {
+      assert.deepEqual(role.skills, [], `${roleId} default skills should be []`);
+    }
+  }
+
+  assert.ok(presetDefaults['fast-generic'].deny.includes('edit'));
+  assert.ok(presetDefaults['fast-generic'].deny.includes('write'));
+});
+
+test('every role denies the delegation surface; only the orchestrator keeps it', () => {
+  const presetDefaults = defaults.presets['my-dsh-normal'];
+  // A specialist must not start lanes of its own. `maxDepth: 1` already makes
+  // the host reject a nested start, but leaving the tools visible costs prompt
+  // space and lets a child believe it may delegate — the real-role-row smoke
+  // caught a fast-generic child holding `subagent`, `subagent_fork`,
+  // `subagent_fast_generic` and `workflow` in a base (non-web) composition.
+  const delegation = [
+    'subagent', 'subagent_fork',
+    'subagent_oracle', 'subagent_designer', 'subagent_fixer', 'subagent_explorer',
+    'subagent_fast_generic', 'subagent_result',
+    'send_message', 'interrupt_agent', 'list_agents', 'wait_agent', 'workflow',
+  ];
+  for (const roleId of ROLE_IDS) {
+    const deny = presetDefaults[roleId].deny ?? [];
+    for (const name of delegation) {
+      assert.ok(deny.includes(name), `${roleId} must deny ${name}`);
+    }
+  }
+  const orchestratorDeny = presetDefaults.orchestrator.deny ?? [];
+  assert.deepEqual(orchestratorDeny, [], 'the orchestrator keeps the delegation surface');
+  // The control names are configurable, or the deny lists above could not be
+  // expressed (and the card could not render them).
+  for (const name of delegation) {
+    assert.ok(configMod.TOOL_NAMES.has(name), `TOOL_NAMES accepts ${name}`);
   }
 });
 
-test('plan-mode section preserves upstream text including its terminal newline', () => {
-  assert.equal(row('plan-mode').config.section, original('planning').config[0].config.section);
+test('preset.js personas align with v3.0.9 + fast-generic and enforce DSH template-variable discipline', () => {
+  const { ROLE_PERSONAS, ROLE_TOOLS, plugins } = presetMod;
+  const personaRow = plugins.find(r => r.id === 'persona');
+  const PERSONA = personaRow?.config?.prefix;
+  const delegationRow = plugins.find(r => r.id === 'delegation');
+  const fastGenericRow = delegationRow?.config?.find(r => r.id === 'tool-subagent-fast-generic');
+  const FAST_GENERIC_ADVERTISEMENT = fastGenericRow?.config?.definition?.advertisement;
+
+  assert.equal(typeof PERSONA, 'string');
+  assert.ok(PERSONA.length > 200);
+  assert.deepEqual(Object.keys(ROLE_PERSONAS).sort(), [...ROLE_IDS].sort());
+  assert.deepEqual(
+    ROLE_TOOLS.map(([id]) => id),
+    [...ROLE_IDS],
+  );
+  assert.equal(typeof FAST_GENERIC_ADVERTISEMENT, 'string');
+  assert.match(FAST_GENERIC_ADVERTISEMENT, /subagent_fast_generic/);
+
+  const allowedVars = new Set(['model', 'provider']);
+  const allPrompts = [
+    ['PERSONA', PERSONA],
+    ['FAST_GENERIC_ADVERTISEMENT', FAST_GENERIC_ADVERTISEMENT],
+    ...ROLE_IDS.map(id => [`ROLE_PERSONAS.${id}`, ROLE_PERSONAS[id]]),
+  ];
+
+  for (const [label, prompt] of allPrompts) {
+    assert.equal(typeof prompt, 'string', `${label} must be a string`);
+    assert.ok(prompt.trim().length > 0, `${label} must be non-empty`);
+
+    const vars = templateVariables(prompt);
+    for (const v of vars) {
+      assert.ok(allowedVars.has(v), `${label} uses disallowed template variable {{${v}}}`);
+    }
+
+    assert.equal(
+      /opencode|@librarian|@observer|@council|subagent_librarian|subagent_observer|subagent_councillor|subagent_council|context7|gh_grep/i.test(
+        prompt,
+      ),
+      false,
+      `${label} contains stale upstream/removed role or default MCP reference`,
+    );
+  }
+
+  // Orchestrator PERSONA delegates via DSH subagent_* tool names
+  for (const tool of ['subagent_oracle', 'subagent_designer', 'subagent_fixer', 'subagent_explorer']) {
+    assert.ok(PERSONA.includes(tool), `PERSONA must reference ${tool}`);
+  }
+
+  // Explorer combines codebase reconnaissance + built-in web research
+  assert.match(ROLE_PERSONAS.explorer, /grep|glob|codebase|search/i);
+  assert.match(ROLE_PERSONAS.explorer, /web_search|web_fetch/);
+  assert.match(ROLE_PERSONAS.explorer, /documentation|external/i);
+
+  // Fast-generic preserves authors-preset read/shell non-editing execution discipline
+  assert.match(
+    ROLE_PERSONAS['fast-generic'],
+    /fast generic execution agent for routine mechanical command work/i,
+  );
+  assert.match(ROLE_PERSONAS['fast-generic'], /READ-ONLY for source code/i);
 });
 
-// The shipped baseline above is what mounts only when the host base patch
-// cannot be read. On a real host the mounted definition carries the host's own
-// current text (the host rewrote this prose after 0.5.3), parsed out of the
-// base patch block scalar with YAML clip semantics.
-test('plan-mode section inheritance parses the base patch block scalar', () => {
-  const patch = [
-    '    - id: plan-mode',
-    "      name: '@deepseek-ai/dsh-plan-mode'",
-    '      config:',
-    '        section: |',
-    '              First line.',
-    '',
-    '              Second line, indented beyond the key.',
-    '',
-    '    - id: after-plan-mode',
-  ].join('\n');
-  assert.equal(parsePlanSection(patch), 'First line.\n\nSecond line, indented beyond the key.\n');
-  assert.equal(parsePlanSection('    - id: other\n      name: x\n'), undefined, 'no plan-mode row');
-  assert.equal(parsePlanSection('    - id: plan-mode\n      config:\n        section: "inline"\n'), undefined, 'only the block form is inherited');
-  assert.equal(parsePlanSection('    - id: plan-mode\n      config:\n        section: |\n'), undefined, 'empty block');
-});
+test('preset plugin list mounts skills infrastructure and five role rows without council/observer', () => {
+  const plugins = presetMod.definition?.plugins ?? presetMod.plugins;
+  assert.ok(Array.isArray(plugins), 'preset.definition.plugins must be an array');
 
-test('observer optional advertisement preserves original text without advertising an unmounted role', () => {
-  assert.equal(row('tool-subagent-observer').config.definition.advertisement,
-    original('tool-subagent-observer').config.advertisement);
-  assert.equal(row('tool-subagent-observer').disabled, true);
-  assert.ok(!row('persona').config.prefix.includes('@observer'));
-});
+  const flatRows = plugins.flatMap(r => (r.group && Array.isArray(r.config) ? r.config : [r]));
+  const ids = flatRows.map(p => p?.id ?? '').filter(Boolean);
+  const names = flatRows.map(p => p?.name ?? '').filter(Boolean);
 
-test('role tool uses historical provider-first description rather than the host shortened policy', () => {
-  let registered;
-  const nativeDescription = 'Native rc.2 lifecycle and routing instructions.';
-  const ctx = { tools: { register: definition => { registered = definition; } } };
-  const seen = {};
-  const role = ROLE_TABLE.fixer;
-  patchedContext(ctx, seen, { toolName: role.toolName, description: role.description }).tools.register({
-    name: role.toolName, description: nativeDescription,
-  });
-  assert.equal(registered.description, roleDescription({ description: original('tool-subagent-fixer').config.description }));
-  assert.equal(seen.patched, true);
+  assert.ok(
+    names.some(n => /skill-filesystem/.test(n)) || ids.includes('skill-filesystem'),
+    'preset must mount skill-filesystem',
+  );
+  assert.ok(
+    names.some(n => /tool-skill/.test(n)) || ids.includes('tool-skill'),
+    'preset must mount tool-skill',
+  );
+  assert.ok(
+    ids.includes('omds-bundled-skills') || names.some(n => /bundled-skills\.js$/.test(n)),
+    'preset must mount omds-bundled-skills',
+  );
+
+  for (const expectedId of [
+    'tool-subagent-oracle',
+    'tool-subagent-designer',
+    'tool-subagent-fixer',
+    'tool-subagent-explorer',
+    'tool-subagent-fast-generic',
+  ]) {
+    assert.ok(ids.includes(expectedId), `preset must mount ${expectedId}`);
+  }
+
+  assert.equal(
+    names.some(n => /council-mode\.js/.test(n)) ||
+      ids.some(id => /council|librarian|observer/.test(id)),
+    false,
+    'preset must not mount council/librarian/observer rows',
+  );
 });

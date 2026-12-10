@@ -15,7 +15,7 @@ const range = '>=0.2.0-rc.2 <0.3.0-0';
 const admitted = ['0.2.0-rc.2', '0.2.0-rc.3', '0.2.0-rc.10', '0.2.0', '0.2.1-alpha.5', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1', '0.2.2-rc.1', '0.2.2', '0.2.99'];
 const rejected = ['0.1.2-rc.1', '0.1.5-rc.2', '0.1.5', '0.1.6', '0.2.0-alpha.9', '0.2.0-rc.1', '0.2.3-rc.1', '0.3.0-0', '0.3.0-rc.1', '0.3.0', '1.0.0'];
 
-test('both manifests declare the bounded upgrade policy for engines and all eight peers', () => {
+test('both manifests declare the bounded upgrade policy for engines and all eleven peers', () => {
   assert.equal(MIN_HOST_VERSION, '0.2.0-rc.2');
   assert.equal(MAX_HOST_VERSION_EXCLUSIVE, '0.3.0-0');
   assert.deepEqual(ADMITTED_PRERELEASE_CORES, ['0.2.0', '0.2.1', '0.2.2']);
@@ -24,7 +24,7 @@ test('both manifests declare the bounded upgrade policy for engines and all eigh
     const manifest = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
     assert.equal(manifest.engines.dsh, range);
     if (manifest.peerDependencies) {
-      assert.equal(Object.keys(manifest.peerDependencies).length, 8);
+      assert.equal(Object.keys(manifest.peerDependencies).length, 11);
       for (const peerRange of Object.values(manifest.peerDependencies)) assert.equal(peerRange, range);
     }
   }

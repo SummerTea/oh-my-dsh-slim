@@ -1,134 +1,147 @@
 {
   "preset": "my-dsh-normal",
-  "mcpServers": {
-    "context7": {
-      "transport": "streamable-http",
-      "url": "https://mcp.context7.com/mcp"
-    },
-    "gh_grep": {
-      "transport": "streamable-http",
-      "url": "https://mcp.grep.app"
-    }
-  },
+  "mcpServers": {},
   "presets": {
     "my-dsh-normal": {
       "orchestrator": {
         "effort": "max",
-        "mcps": []
+        "mcps": [],
+        "skills": [
+          "*"
+        ]
       },
       "oracle": {
         "enabled": true,
         "deny": [
           "edit",
           "write",
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
           "todo_write",
-          "ask_user_question"
+          "ask_user_question",
+          "subagent",
+          "subagent_fork",
+          "subagent_oracle",
+          "subagent_designer",
+          "subagent_fixer",
+          "subagent_explorer",
+          "subagent_fast_generic",
+          "subagent_result",
+          "send_message",
+          "interrupt_agent",
+          "list_agents",
+          "wait_agent",
+          "workflow"
         ],
-        "mcps": []
+        "mcps": [],
+        "skills": [
+          "simplify"
+        ]
       },
       "designer": {
         "enabled": true,
         "deny": [
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
           "todo_write",
-          "ask_user_question"
+          "ask_user_question",
+          "subagent",
+          "subagent_fork",
+          "subagent_oracle",
+          "subagent_designer",
+          "subagent_fixer",
+          "subagent_explorer",
+          "subagent_fast_generic",
+          "subagent_result",
+          "send_message",
+          "interrupt_agent",
+          "list_agents",
+          "wait_agent",
+          "workflow"
         ],
-        "mcps": []
+        "mcps": [],
+        "skills": []
       },
       "fixer": {
         "enabled": true,
         "deny": [
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
           "todo_write",
-          "ask_user_question"
+          "ask_user_question",
+          "subagent",
+          "subagent_fork",
+          "subagent_oracle",
+          "subagent_designer",
+          "subagent_fixer",
+          "subagent_explorer",
+          "subagent_fast_generic",
+          "subagent_result",
+          "send_message",
+          "interrupt_agent",
+          "list_agents",
+          "wait_agent",
+          "workflow"
         ],
-        "mcps": []
+        "mcps": [],
+        "skills": []
       },
       "explorer": {
         "enabled": true,
         "deny": [
           "edit",
           "write",
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
           "todo_write",
-          "ask_user_question"
+          "ask_user_question",
+          "subagent",
+          "subagent_fork",
+          "subagent_oracle",
+          "subagent_designer",
+          "subagent_fixer",
+          "subagent_explorer",
+          "subagent_fast_generic",
+          "subagent_result",
+          "send_message",
+          "interrupt_agent",
+          "list_agents",
+          "wait_agent",
+          "workflow"
         ],
-        "mcps": []
+        "mcps": [],
+        "skills": []
       },
-      "librarian": {
+      "fast-generic": {
         "enabled": true,
         "deny": [
           "edit",
           "write",
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
           "todo_write",
-          "ask_user_question"
+          "ask_user_question",
+          "subagent",
+          "subagent_fork",
+          "subagent_oracle",
+          "subagent_designer",
+          "subagent_fixer",
+          "subagent_explorer",
+          "subagent_fast_generic",
+          "subagent_result",
+          "send_message",
+          "interrupt_agent",
+          "list_agents",
+          "wait_agent",
+          "workflow"
         ],
-        "mcps": [
-          "context7",
-          "gh_grep"
-        ]
-      },
-      "observer": {
-        "enabled": false,
-        "deny": [
-          "edit",
-          "write",
-          "skill",
-          "job_kill",
-          "job_list",
-          "job_output",
-          "todo_write",
-          "ask_user_question"
-        ],
-        "mcps": []
-      },
-      "councillor-alpha": {
-        "enabled": false,
-        "tools": [
-          "read",
-          "glob",
-          "grep"
-        ],
-        "mcps": []
-      },
-      "councillor-beta": {
-        "enabled": false,
-        "tools": [
-          "read",
-          "glob",
-          "grep"
-        ],
-        "mcps": []
-      },
-      "councillor-gamma": {
-        "enabled": false,
-        "tools": [
-          "read",
-          "glob",
-          "grep"
-        ],
-        "mcps": []
-      },
-      "council": {
-        "enabled": false,
-        "mcps": []
+        "mcps": [],
+        "skills": []
       }
     }
   },

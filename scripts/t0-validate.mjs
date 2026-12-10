@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { plugins } from '../npm-package/preset/preset.js';
 import { stockConfig } from '../npm-package/preset/roles.js';
+import { BUNDLED_SKILL_NAMES } from '../npm-package/preset/bundled-skills.js';
 import { ADMITTED_PRERELEASE_CORES, VERIFIED_HOST_VERSIONS, hostVerdict } from '../npm-package/lib/host-version.js';
 import { auditHostRows, referenceHostDir } from './audit-host-rows.mjs';
 
@@ -85,7 +86,7 @@ check(hostVerdict('0.2.3-rc.1').status === 'unsupported', 'gate still refuses an
 
 // --------------------------------------------------- published file surface
 const files = pkgManifest.files ?? [];
-for (const required of ['lib', 'client', 'preset', 'cordis.patch.yml', 'LICENSE']) {
+for (const required of ['lib', 'client', 'preset', 'skills', 'cordis.patch.yml', 'LICENSE']) {
   check(files.includes(required), `files[] ships ${required}`);
 }
 check(typeof pkgManifest.scripts?.prepare === 'string' && /README\.md/.test(pkgManifest.scripts.prepare), 'prepare copies README/CHANGELOG into the published package');
@@ -103,7 +104,7 @@ check(stale.length === 0, `no pre-release label left in shipped docs${stale.leng
 for (const file of ['agent.cordis.yml', 'preset.yml', 'config-loader.js', 'role-subagent.js']) {
   check(!existsSync(join(root, file)), `no directory-preset remnant at the root (${file})`);
 }
-check(existsSync(join(root, 'test')) && existsSync(join(root, 'legacy/v0.5.3')), 'test/ and legacy/v0.5.3/ are present (the archive test reads them)');
+check(existsSync(join(root, 'test')) && !existsSync(join(root, 'legacy')), 'test/ is present and legacy/ is removed');
 
 // -------------------------------------------------- agent-plane row intent
 // A preset row is a definition, not a patch: 0.6.0-0.6.2 shipped the 0.5.3
@@ -119,6 +120,22 @@ check(toolWeb?.config?.fetch === true && toolWeb?.config?.searchTimeoutMs === 60
 const planMode = rows.find((row) => row.id === 'plan-mode');
 check(typeof planMode?.config?.section === 'string' && planMode.config.section.trim() !== '',
   'plan-mode carries a non-empty baseline section (the host text is inherited at mount time)');
+for (const [id, name] of [
+  ['skill-filesystem', '@deepseek-ai/dsh-skill-filesystem'],
+  ['tool-skill', '@deepseek-ai/dsh-tool-skill'],
+]) {
+  const row = rows.find((entry) => entry.id === id);
+  check(row?.name === name, `preset mounts ${id} (${name})`);
+}
+const bundledSkillsRow = rows.find((entry) => entry.id === 'omds-bundled-skills');
+check(typeof bundledSkillsRow?.name === 'string' && bundledSkillsRow.name.endsWith('/bundled-skills.js'),
+  'preset mounts omds-bundled-skills');
+for (const skillName of BUNDLED_SKILL_NAMES) {
+  check(existsSync(join(root, 'npm-package', 'skills', skillName, 'SKILL.md')),
+    `bundled skill ships SKILL.md (${skillName})`);
+}
+check(existsSync(join(root, 'npm-package', 'skills', 'codemap', 'scripts', 'codemap.mjs')),
+  'codemap skill ships scripts/codemap.mjs');
 
 // 0.2.1 rejects persona/toolFilter at the top of the stock apply; the wrapper
 // applies both on the child scope instead. Assert on the STOCK-SHAPED config,

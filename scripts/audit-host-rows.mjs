@@ -60,10 +60,8 @@ const DIVERGENCES = [
  */
 const ABSENCES = [
   { id: 'command-goal', reason: 'the /goal command stays off; the goal tools themselves are composed' },
-  { id: 'skill-filesystem', reason: 'the skill layer stays off, as in the 0.5.3 agent plane' },
-  { id: 'tool-skill', reason: 'the skill layer stays off, as in the 0.5.3 agent plane' },
-  { id: 'tool-subagent', reason: 'generic spawn stays off; only the six specialist role tools are exposed' },
-  { id: 'tool-subagent-fork', reason: 'fork stays off; only the six specialist role tools are exposed' },
+  { id: 'tool-subagent', reason: 'generic spawn stays off; only the five specialist role tools are exposed' },
+  { id: 'tool-subagent-fork', reason: 'fork stays off; only the five specialist role tools are exposed' },
   { id: 'tool-workflow', reason: 'the workflow engine stays off, as in the 0.5.3 agent plane' },
   { id: 'workflow-ptc', reason: 'the workflow engine stays off, as in the 0.5.3 agent plane' },
 ];

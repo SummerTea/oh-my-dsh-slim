@@ -1,4 +1,5 @@
-// role-composition.js — apply a role's persona and tool surface to its child.
+// role-composition.js — apply a role's persona, tool surface, and skill
+// allowlist to an agent scope.
 //
 // DSH 0.2.1 removed `persona`/`toolFilter` from the subagent tool config and
 // rejected both outright: a child's composition is a preset now, and the tool
@@ -10,20 +11,24 @@
 //                                     order: getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') })
 //   agent.ctx.tools.restrict(filter)
 //
+// It also installs per-role skill allowlists via child-scope shadowing
+// (`role-skills.js`) for both specialists with granted skills and narrowed
+// orchestrator configurations.
+//
 // Identity comes from `subagent/descriptor.label` (written inside the host's
 // setup(), before `agent/created`). The role tool wrapper prefixes the label
 // with "<roleId> · ", so the same read works for a live child and for a cold
-// resume after a restart. A 0.6.3-created child carries the persona marker
-// instead; roleIdFromEvents() keeps that as a fallback.
+// resume after a restart. The persona marker remains a fallback.
 //
-// Failure policy (review G2): a missing/duplicate persona section is cosmetic
-// and fails open; a failed `restrict` is a permission boundary and fails
-// closed — the host's creation announcement rejects, so the delegation fails
-// instead of leaving an unconstrained oracle/explorer running.
+// Failure policy: a missing/duplicate persona section is cosmetic and fails
+// open; a failed `restrict` or `installSkillFilter` is a permission boundary
+// and fails closed — the host's creation announcement rejects, so the
+// delegation fails instead of leaving an unconstrained child running.
 
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
 import { ROLE_PERSONAS } from './preset.js';
+import { installSkillFilter, roleHasSkills } from './role-skills.js';
 import {
   ROLE_TABLE, composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleIdForAgent,
 } from './roles.js';
@@ -31,7 +36,7 @@ import {
 export const name = 'omds-role-composition';
 export const inject = ['loader'];
 
-/** Roles whose composition has already been installed on this exact agent. */
+/** Agents whose composition has already been installed on this exact instance. */
 const applied = new WeakSet();
 
 /**
@@ -47,15 +52,47 @@ export function roleFilter(roleId, roleConfig = {}, definition = {}) {
   return effectiveRoleFilter(roleId, roleConfig, definition);
 }
 
+function normalizeScopeModule(scopeOrFn) {
+  if (typeof scopeOrFn === 'function') return { scopeOf: scopeOrFn };
+  return scopeOrFn ?? {};
+}
+
 /**
- * Install a role composition on one child. Exported for the smoke harness.
- * @param agent - the child agent (a non-subagent is ignored).
+ * Install role composition (and per-role skill filtering) on one agent.
+ * Exported for tests and the smoke harness.
+ * @param agent - the live agent (top-level orchestrator or delegated child).
  * @param ctx - a context in the preset composition (for configuration/logging).
- * @param scopeOf - the host's scope helper.
- * @returns 'ok', 'skipped', or throws when `restrict` is unavailable/fails.
+ * @param scopeOrFn - `@deepseek-ai/dsh-scope` module or legacy `scopeOf` helper.
+ * @returns 'ok', 'skipped', or throws when a boundary restriction fails.
  */
-export async function composeChild(agent, ctx, scopeOf) {
-  if (!isSubagent(agent) || applied.has(agent)) return 'skipped';
+export async function composeChild(agent, ctx, scopeOrFn) {
+  if (!agent || applied.has(agent)) return 'skipped';
+  const scopeModule = normalizeScopeModule(scopeOrFn);
+  const composition = scopeModule.scopeOf?.(ctx);
+  if (composition !== undefined && typeof scopeModule.scopeChainOf === 'function') {
+    const agentScope = scopeModule.scopeOf?.(agent.ctx);
+    if (agentScope === undefined || !scopeModule.scopeChainOf(agentScope).includes(composition)) {
+      return 'skipped';
+    }
+  }
+
+  if (!isSubagent(agent)) {
+    const preset = loadConfig(ctx);
+    const orchSkills = preset.orchestrator?.skills;
+    applied.add(agent);
+    if (orchSkills !== undefined) {
+      if (!roleHasSkills(orchSkills)) {
+        const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
+        const known = tools?.view?.(scopeModule.scopeOf?.(agent.ctx))?.restrictableNames;
+        const fitted = fitFilterToKnown({ deny: ['skill'] }, known);
+        if (fitted.deny.length > 0) tools.restrict(fitted);
+      }
+      // Also shadows the `/name` gesture path, which ignores tool restrictions.
+      installSkillFilter(agent, orchSkills, scopeModule);
+    }
+    return 'ok';
+  }
+
   const roleId = roleIdForAgent(agent);
   if (roleId === undefined || ROLE_TABLE[roleId] === undefined) return 'skipped';
   const preset = loadConfig(ctx);
@@ -83,9 +120,13 @@ export async function composeChild(agent, ctx, scopeOf) {
   }
 
   const filter = roleFilter(roleId, roleConfig);
+  // No catch: skill isolation is a permission boundary and must fail closed.
+  // Installed even when the `skill` tool is denied: the host's `/name` gesture
+  // path ignores tool restrictions and only the shadow layer stops it.
+  installSkillFilter(agent, roleConfig.skills ?? [], scopeModule);
   if (filter === undefined) return 'ok';
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
-  const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;
+  const known = tools?.view?.(scopeModule.scopeOf?.(agent.ctx))?.restrictableNames;
   // No catch: this is the role's permission boundary. A host that cannot
   // enforce it must fail the delegation, not run the child unconstrained.
   tools.restrict(fitFilterToKnown(filter, known));
@@ -97,9 +138,8 @@ export async function apply(ctx, config = {}) {
   bindProfileContext(ctx, config.profileId);
   const scope = await hostImport(ctx, '@deepseek-ai/dsh-scope');
   // Return the promise: the host announces `agent/created` through a serial
-  // dispatch, and a rejected restrict must reject that announcement so the
-  // delegation fails (fail closed). Only the persona section fails open, and
-  // that catch lives inside composeChild().
-  ctx.effect(() => ctx.on('agent/created', ({ agent }) => composeChild(agent, ctx, scope.scopeOf)),
+  // dispatch, and a rejected restrict/skill-filter must reject that announcement
+  // so the delegation fails (fail closed). Only the persona section fails open.
+  ctx.effect(() => ctx.on('agent/created', ({ agent }) => composeChild(agent, ctx, scope)),
     'oh-my-dsh-slim: role composition');
 }

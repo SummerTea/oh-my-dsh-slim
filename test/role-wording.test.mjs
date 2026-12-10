@@ -1,86 +1,169 @@
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { upstream } from './upstream-baseline.mjs';
-import { providerWording, roleDescription, schedulingDescription, backgroundSection, patchRoleTool, patchRoleSection } from '../npm-package/preset/role-wording.js';
-import { patchedContext } from '../npm-package/preset/roles.js';
-const source = upstream('role-subagent.js').replaceAll('\r\n', '\n');
-const originalProvider = new Function(source.match(/function providerWording\(inheritsConversation\) \{[\s\S]*?\n\}/)[0] + ';return providerWording;')();
-const evaluate = (params, expression, values) => new Function(...params, 'return ' + expression)(...values);
-const options = { toolName: 'subagent_librarian', description: 'Role details.', backgroundMode: 'continuable', mcps: ['context7', 'gh_grep'] };
-const originalNote = opts => {
-  const block = source.match(/const mcpServerNames = effectiveRoleConfig.mcps \?\? \[\];[\s\S]*?    : undefined;/)[0];
-  return new Function('effectiveRoleConfig', 'backgroundEnabled', 'continuable', block + ';return foregroundMcpNote;')(opts, opts.enableRunInBackground !== false, opts.backgroundMode === 'continuable');
-};
-const originalDescription = opts => {
-  const block = source.match(/const description = \[[\s\S]*?\+ \(foregroundMcpNote\?\.description \?\? ''\);/)[0];
-  return new Function('wording', 'config', 'backgroundEnabled', 'continuable', 'foregroundMcpNote', block + ';return description;')(originalProvider(opts.inheritsParentContext), opts, opts.enableRunInBackground !== false, opts.backgroundMode === 'continuable', originalNote(opts));
-};
 
-test('provider descriptions, lifecycle branches and MCP notes exactly match immutable upstream', () => {
-  for (const inherited of [true, false]) {
-    assert.deepEqual(providerWording(inherited), originalProvider(inherited));
-    for (const backgroundMode of ['continuable', 'one-shot']) for (const enableRunInBackground of [true, false]) for (const mcps of [[], ['context7', 'gh_grep']]) {
-      const value = { ...options, inheritsParentContext: inherited, backgroundMode, enableRunInBackground, mcps };
-      assert.equal(roleDescription(value), originalDescription(value));
-    }
-  }
-  const expression = source.match(/description: continuable\n\s+(\? 'Whether[\s\S]*?stop with job_kill\.')/)[1];
-  for (const continuable of [true, false]) assert.equal(schedulingDescription(continuable), evaluate(['continuable'], 'continuable ' + expression, [continuable]));
-  const template = source.match(/: (`Use \$\{toolName\} in the background[\s\S]*?`),/)[1];
-  assert.equal(backgroundSection(options.toolName), evaluate(['toolName'], template, [options.toolName]));
+import {
+  backgroundSection,
+  patchRoleSection,
+  patchRoleTool,
+  providerWording,
+  roleDescription,
+  schedulingDescription,
+} from '../npm-package/preset/role-wording.js';
+import {
+  patchedContext,
+  ROLE_LABEL_SEPARATOR,
+  ROLE_TABLE,
+  roleIdFromLabel,
+} from '../npm-package/preset/roles.js';
+import { ROLE_IDS } from '../npm-package/preset/role-ids.js';
+
+test('backgroundSection and roleDescription use subagent_explorer without removed role references', () => {
+  const section = backgroundSection('subagent_explorer');
+  assert.ok(section.includes('subagent_explorer'));
+  assert.ok(section.includes('configured MCP servers'));
+  assert.ok(section.includes('role-scoped MCP tools'));
+  assert.equal(/subagent_librarian|@librarian|@observer|@council|context7|gh_grep/i.test(section), false);
+
+  const explorerDesc = roleDescription({
+    description: ROLE_TABLE.explorer.description,
+    mcps: ['docs_mcp', 'code_mcp'],
+    backgroundMode: 'continuable',
+    schedulable: true,
+    inheritsParentContext: false,
+  });
+  assert.ok(explorerDesc.includes(providerWording(false).description));
+  assert.ok(explorerDesc.includes('mcp__docs_mcp__*'));
+  assert.ok(explorerDesc.includes('mcp__code_mcp__*'));
+  assert.ok(schedulingDescription(true).includes('Defaults to true'));
+  assert.ok(schedulingDescription(false).includes('Defaults to false'));
 });
 
-test('only own tool is patched; execute/schema/concurrency and route field identities remain native', () => {
-  const execute = () => ({ kind: 'continuable', subagentId: 'id' });
-  const schema = {}; const isConcurrencySafe = () => true;
-  const route = { type: 'string', description: 'Native route field.' };
-  const tool = { name: options.toolName, description: 'Native. Child LLM selection is optional. Native route contract.',
-    execute, isConcurrencySafe, parameters: { prompt: {}, run_in_background: {}, provider: route, model: route },
-    output: { schema, render: (_, value) => [{ type: 'text', text: value.kind }] },
-  };
-  const patched = patchRoleTool(tool, options);
-  assert.equal(patched.execute, execute); assert.equal(patched.output.schema, schema);
-  assert.equal(patched.isConcurrencySafe, isConcurrencySafe); assert.equal(patched.parameters.provider, route);
-  assert.equal(patched.description, originalDescription(options) + ' Child LLM selection is optional. Native route contract.');
-  assert.equal(patchRoleTool({ ...tool, name: 'other' }, options).description, tool.description);
-  const foreground = { kind: 'foreground', output: [] };
-  assert.deepEqual(patched.output.render({}, foreground), [{ type: 'text', text: 'foreground\n' + originalNote(options).result }]);
-  assert.deepEqual(foreground, { kind: 'foreground', output: [] });
-  for (const kind of ['continuable', 'background']) assert.deepEqual(patched.output.render({}, { kind }), [{ type: 'text', text: kind }]);
-  for (const value of [{ ...options, mcps: [] }, { ...options, backgroundMode: 'one-shot' }, { ...options, enableRunInBackground: false }]) assert.equal(patchRoleTool(tool, value).output, tool.output);
-});
-
-test('0.2.2-rc.2 child-defaults route sentence survives the role description patch', () => {
+test('patchRoleTool rewrites descriptions, preserves route note, and appends foreground MCP note', async () => {
+  const routeNote = ' Omit `provider`, `model`, and `reasoning_effort` to use child defaults.';
   const tool = {
-    name: options.toolName,
-    description: 'Native. Omit `provider`, `model`, and `reasoning_effort` to use child defaults, '
-      + 'falling back to compatible parent values. Changing the route can prevent provider-side reuse.',
-    parameters: { provider: {}, model: {} },
+    name: 'subagent_explorer',
+    description: 'stock desc' + routeNote,
+    parameters: {
+      prompt: { description: 'old prompt' },
+      run_in_background: { description: 'old sched' },
+      provider: { type: 'string' },
+      model: { type: 'string' },
+    },
+    output: {
+      render: (_args, value) => [{ type: 'text', text: `mode=${value.kind}` }],
+    },
   };
-  const patched = patchRoleTool(tool, options);
-  assert.match(patched.description, /Omit `provider`, `model`, and `reasoning_effort` to use child defaults/);
-  assert.match(patched.description, /Changing the route can prevent provider-side reuse/);
+
+  const patched = patchRoleTool(tool, {
+    toolName: 'subagent_explorer',
+    description: ROLE_TABLE.explorer.description,
+    mcps: ['docs_mcp', 'code_mcp'],
+    backgroundMode: 'continuable',
+  });
+
+  assert.equal(patched.parameters.prompt.description, providerWording(false).promptDescription);
+  assert.equal(patched.parameters.run_in_background.description, schedulingDescription(true));
+  assert.ok(patched.description.endsWith(routeNote));
+  assert.ok(patched.description.includes('mcp__docs_mcp__*/mcp__code_mcp__*'));
+
+  const fgBlocks = await patched.output.render({}, { kind: 'foreground' });
+  assert.match(fgBlocks[0].text, /mcp__docs_mcp__\*\/mcp__code_mcp__\*.*not mounted/);
+  const bgBlocks = await patched.output.render({}, { kind: 'background' });
+  assert.equal(bgBlocks[0].text, 'mode=background');
+
+  // Unmatched tool name returns identical object untouched
+  const other = { name: 'subagent_oracle', description: 'keep' };
+  assert.equal(
+    patchRoleTool(other, { toolName: 'subagent_explorer', description: 'ignore' }),
+    other,
+  );
 });
 
-test('role section preserves native dynamic visibility and every unrelated section', () => {
-  const section = { name: 'tool:' + options.toolName, order: 116.5, text: ctx => ctx.visible ? 'Native visible' : '' };
-  const patched = patchRoleSection(section, options);
-  assert.equal(patched.order, section.order);
+test('patchRoleSection updates matching continuable schedulable sections and preserves falsy guard', () => {
+  const explorerSection = {
+    name: 'tool:subagent_explorer',
+    text: (ctx) => (ctx.visible ? 'original host section' : ''),
+  };
+  const patched = patchRoleSection(explorerSection, {
+    toolName: 'subagent_explorer',
+    backgroundMode: 'continuable',
+    schedulable: true,
+  });
+  assert.equal(patched.text({ visible: true }), backgroundSection('subagent_explorer'));
   assert.equal(patched.text({ visible: false }), '');
-  assert.equal(patched.text({ visible: true }), backgroundSection(options.toolName));
-  const other = { ...section, name: 'other' };
-  assert.equal(patchRoleSection(other, options), other);
+
+  // Non-schedulable section stays untouched
+  assert.equal(
+    patchRoleSection(explorerSection, {
+      toolName: 'subagent_explorer',
+      backgroundMode: 'continuable',
+      schedulable: false,
+    }),
+    explorerSection,
+  );
+
+  // Unrelated section stays untouched
+  const unrelated = { name: 'tool:other', text: () => 'keep' };
+  assert.equal(
+    patchRoleSection(unrelated, {
+      toolName: 'subagent_explorer',
+      backgroundMode: 'continuable',
+      schedulable: true,
+    }),
+    unrelated,
+  );
 });
 
-test('context exposes matching wording through direct and get systemPrompt paths without requiring mock subagents', () => {
-  const sections = []; const registered = [];
-  const tools = { register: tool => registered.push(tool) };
-  const systemPrompt = { section: section => sections.push(section) };
-  const ctx = { tools, systemPrompt, get: name => ({ tools, systemPrompt })[name] };
-  const wrapped = patchedContext(ctx, {}, { ...options, stock: { backgroundMode: 'continuable', provider: 'spawn' } });
-  assert.equal(wrapped.subagents, undefined);
-  for (const service of [wrapped.systemPrompt, wrapped.get('systemPrompt')]) service.section({ name: 'tool:' + options.toolName, text: ctx => ctx.visible ? 'native' : '' });
-  for (const section of sections) assert.equal(section.text({ visible: true }), backgroundSection(options.toolName));
-  wrapped.tools.register({ name: options.toolName, description: 'Native', parameters: { run_in_background: {} }, execute() {} });
-  assert.equal(registered[0].description, originalDescription(options));
+test('patchedContext intercepts matching tool registration, prefixes labels, and roleIdFromLabel covers all five roles', async () => {
+  for (const roleId of ROLE_IDS) {
+    assert.equal(roleIdFromLabel(`${roleId}${ROLE_LABEL_SEPARATOR}probe`), roleId);
+  }
+  assert.equal(roleIdFromLabel(`librarian${ROLE_LABEL_SEPARATOR}probe`), undefined);
+
+  const registered = [];
+  let executedArgs;
+  const fakeRuntime = {
+    register(def) {
+      registered.push(def);
+      return def;
+    },
+  };
+  const fakeCtx = {
+    tools: fakeRuntime,
+    get(key) {
+      return key === 'tools' ? fakeRuntime : undefined;
+    },
+  };
+
+  const seen = { patched: false, schedulable: false };
+  const wrapped = patchedContext(fakeCtx, seen, {
+    roleId: 'fast-generic',
+    toolName: 'subagent_fast_generic',
+    description: ROLE_TABLE['fast-generic'].description,
+    mcps: [],
+    config: { provider: 'spawn', backgroundMode: 'continuable' },
+  });
+
+  wrapped.tools.register({
+    name: 'unrelated_tool',
+    description: 'unchanged',
+    execute() {},
+  });
+  wrapped.tools.register({
+    name: 'subagent_fast_generic',
+    description: 'stock',
+    parameters: { prompt: {}, run_in_background: {} },
+    execute(args) {
+      executedArgs = args;
+      return 'ok';
+    },
+  });
+
+  assert.equal(seen.patched, true);
+  assert.equal(seen.schedulable, true);
+  assert.equal(registered[0].description, 'unchanged');
+  assert.ok(registered[1].description.includes(ROLE_TABLE['fast-generic'].description));
+
+  await registered[1].execute({ description: 'check git status', prompt: 'run' }, {});
+  assert.equal(executedArgs.description, `fast-generic${ROLE_LABEL_SEPARATOR}check git status`);
 });

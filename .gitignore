@@ -9,3 +9,7 @@ npm-package/CHANGELOG.md
 node_modules/
 *.bak-*
 .DS_Store
+
+# BEGIN oh-my-opencode-slim clonedeps
+.slim/clonedeps/repos/
+# END oh-my-opencode-slim clonedeps

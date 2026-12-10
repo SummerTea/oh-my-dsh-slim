@@ -6,8 +6,8 @@
 # $DSH_HOME/.agent-presets and nothing is copied at runtime.
 #
 # Install:
-#   dsh plugin --profile <non-desktop-profile> add oh-my-dsh-slim@0.8.10
-# Use this spec after publication by ninipa/oh-my-dsh-slim; before release,
+#   dsh plugin --profile <non-desktop-profile> add oh-my-dsh-slim@0.9.0
+# Use this spec from this repository (SummerTea/oh-my-dsh-slim); before release,
 # install an explicitly reviewed commit, never a moving development branch.
 # Desktop installs/updates are managed only through its plugin manager.
 # or add this repository's path to the profile's `dsh.profile.bundles`. Either

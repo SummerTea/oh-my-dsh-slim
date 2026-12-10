@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.8.10 · DSH 0.2 compatibility line**
+**oh-my-dsh-slim · 0.9.0 · DSH 0.2 compatibility line**
 
 A port of [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)'s specialist
 subagent delegation for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH):
@@ -23,6 +23,17 @@ directory to copy.
 
 Persona text is adapted from oh-my-opencode-slim (MIT © 2025 alvinunreal), with attribution
 retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
+
+> **0.9.0 (2026-12-10): roster and skills rework — breaking.** Five roles (`oracle`, `designer`,
+> `fixer`, `explorer`, `fast-generic`): `librarian` merged into `explorer`, `observer` and the whole
+> Council removed (old config keys are ignored silently), `fast-generic` added. Prompts follow
+> oh-my-opencode-slim v3.0.9. Nine upstream skills ship, mounted only inside the built-in preset,
+> with per-role allowlists that also shadow the host's `/name` gesture. The shipped `context7` /
+> `gh_grep` MCP defaults are gone (use `web_search` / `web_fetch`). The settings card now edits
+> per-role `tools`, extra `deny`, `mcps` and the orchestrator's `skills`. `legacy/` was deleted.
+> This repository is maintained independently of ninipa/oh-my-dsh-slim; that project is provenance only.
+> Verified on the installed desktop host (DSH 0.2.2-rc.5): T0 with the host-row audit, 162 tests
+> (156 pass, 6 host-gated skips), five installed-host smokes and one real-model delegation.
 
 > **0.8.10 (2026-11-18): DSH 0.2.2-rc.2–rc.4 compatibility.** From 0.2.2-rc.2 the host names
 > children (`agent-1`) where earlier lines returned a session id, flattens the activation spec, and
@@ -94,11 +105,14 @@ retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
 | oracle | subagent_oracle | inherit session model | follow session | read-only |
 | designer | subagent_designer | inherit session model | follow session | writable |
 | fixer | subagent_fixer | inherit session model | follow session | writable |
-| explorer | subagent_explorer | inherit session model | follow session | read-only |
-| librarian | subagent_librarian | inherit session model | follow session | read-only + role-scoped MCP |
+| explorer | subagent_explorer | inherit session model | follow session | read-only + web search/fetch |
+| fast-generic | subagent_fast_generic | inherit session model | follow session | read-only + shell |
 
-- oracle handles architecture, debugging and review; designer handles UI/UX; fixer handles
-  bounded implementation; explorer handles codebase reconnaissance; librarian handles external research.
+- `oracle` handles architecture, debugging and review; `designer` handles UI/UX; `fixer` handles
+  bounded implementation; `explorer` handles both codebase reconnaissance and external research
+  via DSH's built-in `web_search` and `web_fetch` (plus any user-configured role MCPs);
+  `fast-generic` handles rapid read/shell verification and bulk searches when a lightweight
+  general worker fits better than a specialist.
 - **The model follows the session's main model by default** (0.8.5): no provider/model is shipped.
   Picking a model in the card pins that role; the first dropdown entry, "Inherit session model",
   switches it back. `provider` and `model` must be configured as a pair — half a route is ignored
@@ -115,75 +129,54 @@ retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
 - **The output cap belongs to the model, not the role** (0.8.6): no role ships a `maxTokens`
   default. A followed role uses the session's cap; a pinned route uses the target model's default
   unless you fill the advanced "Max tokens" field (a larger value is clamped to the model's
-  declared default). A pinned route never inherits the session's cap. Temperature, tools, prompts
-  and MCP stay per role: they describe the specialist, not the route.
+  declared default). A pinned route never inherits the session's cap. Temperature, tools, prompts,
+  skills and MCP stay per role: they describe the specialist, not the route.
 - Roles inherit global tools. Read-only roles deny `edit`/`write`; all roles deny control tools
-  (`skill`, `job_kill`, `job_list`, `job_output`, `todo_write`, `ask_user_question`).
-  Further delegation is disabled (`maxDepth: 1`).
-- **observer is reserved and force-disabled**: delegation prompts are text-only, and the host
-  gates pasted images by the main model's vision capability. Use a vision-capable main model
-  directly until attachment forwarding is supported.
+  (`job_kill`, `job_list`, `job_output`, `todo_write`, `ask_user_question`). Subagents cannot nest
+  further delegation (`maxDepth: 1`). Roles with an empty `skills` list also automatically deny the
+  `skill` tool.
 
 Delegation is background-first and continuable. Independent lanes are dispatched together;
 the orchestrator must not redo a running lane's work or claim completion from an interim report.
 A report is not a settlement. The runtime settlement notice allows integration; `subagent_result`
 reads a finished child's final message without waking it or consuming another model turn.
 
-## Council
+## Preset-scoped skills and per-role allowlists
 
-Three read-only seats plus one tool-less synthesizer: the same question goes to
-several independent models and comes back as one report with a consensus level.
-Everything ships disabled; a council is active only when **at least two seats**
-are enabled, and a single enabled seat is an ordinary read-only delegation.
-
-| Role | Tool | Permission | Default |
-|---|---|---|---|
-| councillor-alpha / beta / gamma | subagent_councillor_alpha / … | read-only (read/glob/grep ceiling, narrowable only) | off |
-| council | subagent_council | no tools (synthesis only) | derived from the seats |
-
-- Give each seat its own provider/model/effort in the card's Council group;
-  different models are what make the council worth its cost.
-- **A seat without provider/model inherits the session model.** If every seat inherits, the
-  council is a repeat sample of one model; the card warns about it.
-- The synthesizer has no switch: it mounts when two or more seats are enabled,
-  and the whole council disappears (tools and prompt section) with the seats.
-- Council roles cannot use MCP servers (validation rejects `mcps`); the
-  orchestrator fetches external material and puts it in the seat prompts.
-- A seat prompt can be appended under the seat's Advanced section
-  (`personaAppend`); it renders literally, so do not write `{{variables}}`.
-- Usage: ask explicitly ("use council to evaluate …", "let a few models look at
-  this"). The orchestrator dispatches every seat in one parallel step, waits for
-  all settlements, then calls the synthesizer. Ordinary questions never trigger
-  it; say "don't use council" to opt out.
-- Cost: at least four model sessions (three seats + synthesis) per run — the
-  most expensive path in the preset; use it deliberately.
-- Limits: fixed three seats, no fallback chains, no `@council` mention routing;
-  the section is injected only into the top-level agent, and a cold-resumed seat
-  stays read-only.
-- Troubleshooting: if the card says Council is active but a new session has no
-  `subagent_councillor_*` / `subagent_council` tools, first confirm it is a new session; the
-  host log's `omds-council-mode` warning names the missing seat or synthesizer tool.
-- Other boundaries: one council occupies three seats plus the synthesizer and shares the host's
-  `maxActiveSubagents` pool (default 8); there is no code-level timeout or kill switch (abort the
-  run manually if a seat hangs); per-seat MCP is **intentionally disabled** (MCP tools bypass
-  `tools.restrict`).
+- Nine upstream `oh-my-opencode-slim` skills ship under `npm-package/skills/` (`ai-estimates`,
+  `clonedeps`, `codemap`, `deanchor`, `deepwork`, `simplify`, `step-back`, `verification-planning`,
+  `worktrees`) via `omds-bundled-skills`, paired with DSH's `skill-filesystem` and `tool-skill` rows.
+- **Built-in preset only**: bundled skills mount inside `preset-oh-my-dsh-slim` (`极简角色委派`),
+  so switching to `standard` or another preset unmounts them automatically. Persisted custom
+  profiles (`profile-*`) strip `omds-bundled-skills` as well.
+- **Per-role skill allowlists (`skills`)**:
+  - `orchestrator` defaults to `["*"]` (all visible skills).
+  - `oracle` defaults to `["simplify"]` (child-scope shadowing hides all other skills).
+  - `designer`, `fixer`, `explorer`, and `fast-generic` default to `[]` (no skills exposed; the
+    `skill` tool is denied unless you add allowlist entries such as `deepwork`, `*`, or `!name`
+    exclusions).
+  - Role prompts can also be extended safely under Advanced via literal `personaAppend`.
+- **Settings card coverage**: under each role's Advanced section you can edit `skills`, `tools`
+  (whole-list allowlist), extra `deny` (additive: the shipped deny list is shown read-only and
+  cannot be lifted) and `mcps` (names defined under `mcpServers`); the orchestrator's `skills`
+  has its own field above the roles. `mcpServers` itself is still edited in the JSON document.
 
 ## Install a released version (then restart)
 
 The desktop App exclusively manages its `desktop` profile. Install/update/remove through its plugin manager, **not** `dsh plugin --profile desktop`. Enter this pinned package spec:
 
 ```text
-oh-my-dsh-slim@0.8.10
+oh-my-dsh-slim@0.9.0
 ```
 
 Install by exact version from the release notes rather than a moving tag, and never substitute a
 moving development branch. 0.6.1 is the DSH 0.2 line; DSH ≤0.1.5 users stay on 0.5.3. Official
-source and release tags: [ninipa/oh-my-dsh-slim](https://github.com/ninipa/oh-my-dsh-slim/releases).
+source and release tags: [SummerTea/oh-my-dsh-slim](https://github.com/SummerTea/oh-my-dsh-slim/releases).
 
 The CLI commands below apply only to non-desktop-managed profiles:
 
 ```bash
-dsh plugin --profile <profile> add oh-my-dsh-slim@0.8.10
+dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.0
 ```
 
 For a local checkout instead, install the repository root — its export map serves the same modules
@@ -216,8 +209,7 @@ not a claim that the running installation was changed during this work.
 - repository root: the package manifest used when installing a local checkout; its export map
   serves the same modules as the published package;
 - `npm-package/`: the published package content — what npm receives;
-- `test/`: unit/contract suites plus the two opt-in installed-host smokes;
-- `legacy/v0.5.3/`: the historical directory-preset line, kept for comparison fixtures.
+- `test/`: unit/contract suites plus the opt-in installed-host smokes.
 
 ## Native preset and settings
 
@@ -274,12 +266,11 @@ Both named legacy configurations and compact role overrides remain accepted:
 {
   "preset": "my-dsh-normal",
   "roles": {
-    "oracle": { "provider": "deepseek-official", "model": "deepseek-v4-pro", "effort": "max" },
-    "librarian": { "mcps": ["context7", "gh_grep"] }
+    "oracle": { "provider": "deepseek-official", "model": "deepseek-v4-pro", "effort": "max", "skills": ["simplify"] },
+    "explorer": { "mcps": ["my_docs_mcp"] }
   },
   "mcpServers": {
-    "context7": { "transport": "streamable-http", "url": "https://mcp.context7.com/mcp" },
-    "gh_grep": { "transport": "streamable-http", "url": "https://mcp.grep.app" }
+    "my_docs_mcp": { "transport": "streamable-http", "url": "https://docs.example.test/mcp" }
   }
 }
 ```
@@ -288,8 +279,10 @@ Both named legacy configurations and compact role overrides remain accepted:
   Partial overrides preserve shipped role fields. Arrays replace at document selection;
   role deny entries are combined to preserve restrictions.
 - Per-role keys include `enabled`, `provider`, `model`, `effort`, `temperature`, `maxTokens`,
-  `tools`, `deny`, `mcps`, and `personaAppend`. A nonempty `tools` list is exhaustive; an empty
-  list means unconfigured, not "deny all".
+  `tools`, `deny`, `mcps`, `skills`, and `personaAppend`. A nonempty `tools` list is exhaustive; an
+  empty list means unconfigured, not "deny all". A role's `skills` array uses exact kebab-case names,
+  `*`, or `!name` exclusions; omitting or emptying `skills` hides all skills and automatically denies
+  the `skill` tool. `personaAppend` renders literally (`{{...}}` is not interpolated).
 - `provider` and `model` must be configured as a pair. The route in the example above is only an
   example — none ships any more; omitting both, or setting one half, inherits the session model
   (a half route is dropped with a startup notice).
@@ -303,10 +296,13 @@ Both named legacy configurations and compact role overrides remain accepted:
 ## Official, role-scoped MCP restored
 
 The native role MCP row mounts the host's own **`@deepseek-ai/dsh-mcp-client`** in the exact
-role Agent context. Each role's `mcps` list selects entries from `mcpServers`; shipped defaults
-select context7 and gh_grep for librarian. These are real scoped native client mounts, **not
-merely persona hints or declarations**. The official client owns transports, tools, resources,
-prompts and reconnection. The preset owns scope selection, readiness and disposal.
+role Agent context when configured. By default **no remote MCP servers ship enabled**
+(`mcpServers: {}`, all roles `mcps: []`), so external documentation and web research rely on DSH's
+built-in `web_search` and `web_fetch` out of the box (without hanging child startup on unreachable
+remote MCPs). Each role's `mcps` list still selects user-defined entries from `mcpServers` when
+needed — real scoped native client mounts, **not merely persona hints or declarations**. The
+official client owns transports, tools, resources, prompts and reconnection. The preset owns scope
+selection, readiness and disposal.
 
 Startup semantics match the baseline: mount only for continuable background children, wait
 at most 20 seconds on first prompt assembly, and proceed if a connection fails. The initial
@@ -317,9 +313,9 @@ authentication and pricing are not guaranteed.
 
 **MCP trust boundary:** Agent-local MCP registrations are exempt from the inherited `toolFilter`.
 The read-only role policy restricts inherited built-in tools; it does **not** automatically make
-arbitrary configured MCP servers read-only. The approved shipped context7/gh_grep defaults are
-research tools. Trust the server and inspect its tools before adding mutation-capable MCPs to a
-read-only role; do not treat the role label as universal protection against remote side effects.
+arbitrary configured MCP servers read-only. Trust the server and inspect its tools before adding
+custom MCPs to a read-only role; do not treat the role label as universal protection against remote
+side effects.
 
 ## Validation and known boundaries
 
@@ -330,8 +326,6 @@ npm test
 This runs the repository's `node --test test/*.test.mjs` **unit/contract suites**, including
 packaging, settings/import safety, role routing, request/result handling, lifecycle and MCP scope.
 Mocked host/provider/MCP behavior is not a real-provider acceptance run.
-Historical comparison fixtures are vendored under `test/fixtures/upstream-v0.5.3/` and checked
-against pinned raw Git blob hashes; the suite does not require `.git` or full clone history.
 Installed-host integration cases skip with an explicit reason when their reference fixture is absent.
 `semver` is a pinned development dependency: its version-range cross-check does not depend on npm's bundled copy.
 
@@ -353,7 +347,7 @@ from the installed ASAR, with an isolated `DSH_HOME`, booted dsh-base, the nativ
 companion and preset. The role roster and full-composition `registry.resolve` were healthy, with
 no broken rows. No desktop user installation was changed and no LLM, provider or MCP network
 requests were made. This validates package loading and native host composition, not real-provider
-E2E or remote context7/gh_grep tools. Provider routing, model responses and live MCP transport/tool
+E2E or live remote MCP tools. Provider routing, model responses and live MCP transport/tool
 calls still require a later E2E run with credentials, network access and an explicitly
 installed/restarted target profile.
 
@@ -374,7 +368,9 @@ Additional limits:
 
 - [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim) (MIT © 2025
   alvinunreal): role system and persona source.
-- [ninipa/oh-my-dsh-slim](https://github.com/ninipa/oh-my-dsh-slim): upstream DSH port (this repository).
+- [ninipa/oh-my-dsh-slim](https://github.com/ninipa/oh-my-dsh-slim): the DSH port this repository
+  started from. It is provenance only: this repository is maintained independently and does not
+  track that project.
 - [E2E-AK-OI/oh-my-dsh-slim](https://github.com/E2E-AK-OI/oh-my-dsh-slim): native-foundation
   changes incorporated by cherry-pick, with original attribution preserved. This credit is
   provenance, not a claim of E2E validation by this compatibility update.

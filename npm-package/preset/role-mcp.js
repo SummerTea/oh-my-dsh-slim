@@ -26,15 +26,11 @@ export function waitsBeforeStep(ctx) {
 }
 
 /**
- * Whether a role may mount MCP tools. Council seats are read-only and the
- * synthesizer is tool-less; MCP tools are appended to the assembly by this
- * module outside tools.restrict, so mounting them for a council role would
- * bypass that boundary. Config validation rejects a non-empty mcps list too.
+ * Whether a role exists in the product roster and may mount MCP tools.
  * @param roleId - a role id from the session descriptor.
  */
 export function roleSupportsMcp(roleId) {
-  const row = ROLE_TABLE[roleId];
-  return row?.synthesisOnly !== true && !Array.isArray(row?.fixedAllow);
+  return ROLE_TABLE[roleId] !== undefined;
 }
 
 export function serverConfig(serverName, server) {
@@ -105,10 +101,7 @@ export async function apply(ctx, config = {}) {
     const roleId = roleIdForAgent(agent);
     const role = loaded.roles[roleId];
     if (!role || role.enabled === false) return void 0;
-    // Council seats are read-only and the synthesizer is tool-less. MCP tools
-    // are appended to the assembly outside tools.restrict, so mounting them for
-    // a council role would bypass that boundary. Config validation rejects a
-    // non-empty mcps list too; this is the defense-in-depth half.
+    // Defense-in-depth gate so MCP clients mount only for known specialist roles.
     if (!roleSupportsMcp(roleId)) return void 0;
     const names = [...new Set(role.mcps ?? [])].filter((id) => loaded.servers[id] !== undefined);
     if (!names.length) return void 0;

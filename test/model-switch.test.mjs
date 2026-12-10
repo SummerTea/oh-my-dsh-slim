@@ -72,7 +72,7 @@ test('an unchanged role route leaves the request untouched', async () => {
 });
 
 test('a role switched to follow mid-session returns to the session route', async () => {
-  // The librarian case: the role tool mounted while the role was pinned, so
+  // The explorer case: the role tool mounted while the role was pinned, so
   // its spawn options still carry that route. A card edit to "inherit" must
   // apply to the NEXT request, not only to sessions created later — otherwise
   // the child keeps running on a model the user already removed.
@@ -505,11 +505,11 @@ test('an unsupported saved effort drops the inherited level when that is undecla
 });
 
 test('an unsupported effort warns once per role, route and level', async () => {
-  const profiles = profileFor('librarian', { provider: BASE, model: PRO, effort: 'max', temperature: 0.1 });
+  const profiles = profileFor('explorer', { provider: BASE, model: PRO, effort: 'max', temperature: 0.1 });
   const info = { [BASE + '/' + PRO]: { reasoning: { efforts: [{ id: 'low' }] } } };
   const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1 };
-  const first = await run({ profiles, info, resolved, roleId: 'librarian' });
+  const first = await run({ profiles, info, resolved, roleId: 'explorer' });
   assert.equal(first.warnings.length, 1);
-  const second = await run({ profiles, info, resolved, roleId: 'librarian' });
+  const second = await run({ profiles, info, resolved, roleId: 'explorer' });
   assert.equal(second.warnings.length, 0, 'the same fallback is not reported twice');
 });
