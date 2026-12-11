@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0 · DSH 0.2 compatibility line**
+**oh-my-dsh-slim · 0.9.1 · DSH 0.2 compatibility line**
 
 A port of [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)'s specialist
 subagent delegation for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH):
@@ -23,6 +23,12 @@ directory to copy.
 
 Persona text is adapted from oh-my-opencode-slim (MIT © 2025 alvinunreal), with attribution
 retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
+
+> **0.9.1 (2026-12-11): prompt fidelity tightened to upstream v3.0.9.** Removed pre-v3.0.9 `File Operations Rules`
+> bloat, static `<Agents>` duplication, stale foreground/UUID wording, and hardcoded role tool catalogs;
+> kept only minimal DSH platform adaptations. `role-wording.js` now tracks the DSH 0.2.2-rc.2+ `name`
+> shape (agent name vs durable id), and `early-close-context.js` status lines are normalized to English.
+> Verified with T0 and 163 unit/contract tests (157 passed, 0 failed, 6 host-gated skips).
 
 > **0.9.0 (2026-12-10): roster and skills rework — breaking.** Five roles (`oracle`, `designer`,
 > `fixer`, `explorer`, `fast-generic`): `librarian` merged into `explorer`, `observer` and the whole
@@ -166,7 +172,7 @@ reads a finished child's final message without waking it or consuming another mo
 The desktop App exclusively manages its `desktop` profile. Install/update/remove through its plugin manager, **not** `dsh plugin --profile desktop`. Enter this pinned package spec:
 
 ```text
-oh-my-dsh-slim@0.9.0
+oh-my-dsh-slim@0.9.1
 ```
 
 Install by exact version from the release notes rather than a moving tag, and never substitute a
@@ -176,7 +182,7 @@ source and release tags: [SummerTea/oh-my-dsh-slim](https://github.com/SummerTea
 The CLI commands below apply only to non-desktop-managed profiles:
 
 ```bash
-dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.0
+dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.1
 ```
 
 For a local checkout instead, install the repository root — its export map serves the same modules

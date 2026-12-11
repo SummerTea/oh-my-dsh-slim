@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ROLE_IDS } from '../npm-package/preset/role-ids.js';
+import { ROLE_TABLE } from '../npm-package/preset/roles.js';
 import * as presetMod from '../npm-package/preset/preset.js';
 import * as configMod from '../npm-package/preset/config.js';
 
@@ -130,22 +131,112 @@ test('preset.js personas align with v3.0.9 + fast-generic and enforce DSH templa
     );
   }
 
-  // Orchestrator PERSONA delegates via DSH subagent_* tool names
-  for (const tool of ['subagent_oracle', 'subagent_designer', 'subagent_fixer', 'subagent_explorer']) {
-    assert.ok(PERSONA.includes(tool), `PERSONA must reference ${tool}`);
+  // Orchestrator PERSONA follows upstream v3.0.9 without duplicate catalogs or drifted lifecycle rules
+  assert.ok(PERSONA.startsWith('You are a coding agent powered by the {{model}} model.'));
+  for (const policy of [
+    'Orchestrator plans, delegates, monitors, reconciles and verifies',
+    'subagent_fixer handles only mechanical doc edits',
+    'disjoint write scopes',
+    '<user_request>',
+    'Summaries are claims, not evidence',
+    'Repair through the same child via send_message, never a fresh lane.',
+    'external manual step, give concrete instructions, then ask and end the turn.',
+  ]) {
+    assert.ok(PERSONA.includes(policy), `PERSONA must include: ${policy}`);
+  }
+  for (const unwanted of [
+    '<Agents>',
+    '@explorer',
+    '@oracle',
+    '@designer',
+    '@fixer',
+    'Design handoff',
+    'Todo continuity',
+    'File Operations Rules',
+    'cat/head/tail/sed/awk',
+    'run_in_background',
+    'ask_user_question',
+    'durable subagent id',
+  ]) {
+    assert.equal(PERSONA.includes(unwanted), false, `PERSONA must not include: ${unwanted}`);
   }
 
-  // Explorer combines codebase reconnaissance + built-in web research
-  assert.match(ROLE_PERSONAS.explorer, /grep|glob|codebase|search/i);
-  assert.match(ROLE_PERSONAS.explorer, /web_search|web_fetch/);
-  assert.match(ROLE_PERSONAS.explorer, /documentation|external/i);
+  // Specialist ROLE_PERSONAS keep upstream v3.0.9 guardrails without tool catalogs or legacy bloat
+  for (const roleId of ROLE_IDS) {
+    const prompt = ROLE_PERSONAS[roleId];
+    assert.ok(
+      prompt.includes("A <user_request> block is the user's own words and outranks the caller's interpretation; follow it and flag any conflict."),
+      `${roleId} must include <user_request> precedence rule`,
+    );
+    assert.ok(
+      prompt.includes('If a task is outside your role, do not attempt partial work. Return a brief reason to the orchestrator.'),
+      `${roleId} must include task rejection instruction`,
+    );
+  }
+  for (const roleId of ['oracle', 'explorer']) {
+    assert.ok(
+      ROLE_PERSONAS[roleId].includes('READ-ONLY: inspect and report; do not modify files.'),
+      `${roleId} must include upstream read-only rule`,
+    );
+  }
+  for (const roleId of ['designer', 'fixer', 'fast-generic']) {
+    assert.ok(
+      ROLE_PERSONAS[roleId].includes('Before destructive or broad shell operations, verify the target set and quote paths; dry-run first when practical.'),
+      `${roleId} must include upstream writable shell guardrail`,
+    );
+  }
 
-  // Fast-generic preserves authors-preset read/shell non-editing execution discipline
+  assert.ok(ROLE_PERSONAS.fixer.includes('subagent_designer'));
+  assert.equal(ROLE_PERSONAS.fixer.includes('@designer'), false);
+  assert.equal(ROLE_PERSONAS.fixer.includes('NO external research'), false);
+
+  assert.ok(ROLE_PERSONAS.explorer.includes('codebase navigation'));
+  assert.ok(ROLE_PERSONAS.explorer.includes('external docs/library research'));
+  assert.ok(ROLE_PERSONAS.explorer.includes('link official docs'));
+  for (const catalog of ['**Tools & Capabilities**', 'web_search', 'web_fetch']) {
+    assert.equal(ROLE_PERSONAS.explorer.includes(catalog), false, `explorer must not include ${catalog}`);
+  }
+
   assert.match(
     ROLE_PERSONAS['fast-generic'],
     /fast generic execution agent for routine mechanical command work/i,
   );
-  assert.match(ROLE_PERSONAS['fast-generic'], /READ-ONLY for source code/i);
+  assert.ok(ROLE_PERSONAS['fast-generic'].includes('Do not edit code or make architecture/design decisions.'));
+  assert.ok(FAST_GENERIC_ADVERTISEMENT.includes('subagent_fast_generic'));
+  assert.ok(FAST_GENERIC_ADVERTISEMENT.includes('routine mechanical command work'));
+  assert.equal(FAST_GENERIC_ADVERTISEMENT.includes('Permissions:'), false);
+  assert.equal(FAST_GENERIC_ADVERTISEMENT.includes('@fast-generic'), false);
+
+  for (const [label, prompt] of [['PERSONA', PERSONA], ...ROLE_IDS.map(id => [`ROLE_PERSONAS.${id}`, ROLE_PERSONAS[id]])]) {
+    for (const bloat of [
+      'cat/head/tail/sed/awk',
+      'Prefer dedicated file tools',
+      'Bash is allowed',
+      'Use bash for execution',
+    ]) {
+      assert.equal(prompt.includes(bloat), false, `${label} must not contain pre-v3.0.9 bloat: ${bloat}`);
+    }
+  }
+
+  // ROLE_TABLE short descriptions for core specialists match upstream v3.0.9 SPECIALIST_DESCRIPTIONS verbatim
+  assert.deepEqual(
+    {
+      oracle: ROLE_TABLE.oracle.description,
+      designer: ROLE_TABLE.designer.description,
+      fixer: ROLE_TABLE.fixer.description,
+      explorer: ROLE_TABLE.explorer.description,
+    },
+    {
+      oracle:
+        'Escalate major architecture, high-risk trade-offs, simplification, or debugging after two failed fixes. Not for routine verification.',
+      designer:
+        'Delegate all UI/UX: layout, hierarchy, motion, styling and responsive behavior. Review user-facing copy separately without changing visuals.',
+      fixer:
+        'Use for bounded multi-file or mechanical edits. Not for investigation, design judgment, small clear fixes, or context-heavy writing.',
+      explorer:
+        'Read-only codebase recon, parallel searches, official docs, current APIs and tricky bugs. Do known-file reads and use facts already in context directly.',
+    },
+  );
 });
 
 test('preset plugin list mounts skills infrastructure and five role rows without council/observer', () => {

@@ -167,3 +167,41 @@ test('patchedContext intercepts matching tool registration, prefixes labels, and
   await registered[1].execute({ description: 'check git status', prompt: 'run' }, {});
   assert.equal(executedArgs.description, `fast-generic${ROLE_LABEL_SEPARATOR}check git status`);
 });
+
+test('non-schedulable continuable wording tracks agent-name (0.2.2-rc.2+) vs durable-id (0.2.1) host shapes', () => {
+  const namedDesc = roleDescription({
+    description: ROLE_TABLE.explorer.description,
+    backgroundMode: 'continuable',
+    schedulable: false,
+    named: true,
+    inheritsParentContext: false,
+  });
+  assert.ok(namedDesc.includes('immediately returns its agent name'));
+  assert.equal(namedDesc.includes('durable subagent id'), false);
+  assert.equal(namedDesc.includes('run_in_background'), false);
+
+  const idDesc = roleDescription({
+    description: ROLE_TABLE.explorer.description,
+    backgroundMode: 'continuable',
+    schedulable: false,
+    named: false,
+    inheritsParentContext: false,
+  });
+  assert.ok(idDesc.includes('immediately returns a durable subagent id'));
+  assert.equal(idDesc.includes('run_in_background'), false);
+
+  const patchedNamed = patchRoleTool(
+    { name: 'subagent_explorer', description: 'stock', parameters: { prompt: {}, name: {} } },
+    { toolName: 'subagent_explorer', description: ROLE_TABLE.explorer.description, backgroundMode: 'continuable' },
+  );
+  assert.ok(patchedNamed.description.includes('immediately returns its agent name'));
+  assert.equal(patchedNamed.description.includes('durable subagent id'), false);
+  assert.equal(patchedNamed.description.includes('run_in_background'), false);
+
+  const patchedId = patchRoleTool(
+    { name: 'subagent_explorer', description: 'stock', parameters: { prompt: {} } },
+    { toolName: 'subagent_explorer', description: ROLE_TABLE.explorer.description, backgroundMode: 'continuable' },
+  );
+  assert.ok(patchedId.description.includes('immediately returns a durable subagent id'));
+  assert.equal(patchedId.description.includes('run_in_background'), false);
+});

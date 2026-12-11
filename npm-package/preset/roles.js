@@ -80,7 +80,7 @@ export const ROLE_TABLE = Object.freeze({
     roleId: 'explorer',
     toolName: 'subagent_explorer',
     title: 'explorer',
-    description: 'Read-only codebase recon, parallel searches, official docs, current APIs and tricky bugs (web_search/web_fetch). Do known-file reads and use facts already in context directly.',
+    description: 'Read-only codebase recon, parallel searches, official docs, current APIs and tricky bugs. Do known-file reads and use facts already in context directly.',
   }),
   'fast-generic': Object.freeze({
     roleId: 'fast-generic',
@@ -411,6 +411,7 @@ export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
     return { ...config, toolName: wanted.toolName, description: wanted.description,
       mcps: wanted.mcps ?? [],
       schedulable: seen.schedulable,
+      named: seen.named,
       inheritsParentContext: subagents?.getProvider?.(config.provider)?.inheritsParentContext === true,
     };
   };
@@ -433,9 +434,11 @@ export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
           return Reflect.apply(target.register, target, [definition]);
         }
         seen.patched = true;
-        // Shape fact used by the wording: 0.2.0 exposes run_in_background,
-        // 0.2.1 does not. No version branch is needed anywhere else.
+        // Shape facts used by the wording: 0.2.0 exposes run_in_background,
+        // 0.2.1 does not; 0.2.2-rc.2+ exposes `name` and returns an agent name
+        // rather than a UUID. No version branch is needed anywhere else.
         seen.schedulable = Boolean(tool.parameters && 'run_in_background' in tool.parameters);
+        seen.named = Boolean(tool.parameters && 'name' in tool.parameters);
         const patched = patchRoleTool(tool, wordingOptions());
         // The role id must survive into `subagent/descriptor.label`: it is the
         // single identity signal that works for a live child and a cold resume

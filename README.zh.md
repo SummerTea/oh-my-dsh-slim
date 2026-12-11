@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0 · DSH 0.2 兼容版本线**
+**oh-my-dsh-slim · 0.9.1 · DSH 0.2 兼容版本线**
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）中适配
 [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim) 的角色委派体系：
@@ -18,6 +18,11 @@
 
 Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署名。
 见 [LICENSE](./LICENSE)。English version: [README.md](./README.md)。
+
+> **0.9.1（2026-12-11）：收紧角色提示词至上游 v3.0.9 还原度。** 清理迁移残留的旧版 `File Operations Rules`、
+> 静态重复 `<Agents>` 目录、已过时的前台模式/UUID 描述及硬编码工具清单，仅保留必要的 DSH 平台适配。
+> `role-wording.js` 按 DSH 0.2.2-rc.2+ `name` 参数形状准确提示返回 agent name（兼容 0.2.0/0.2.1），
+> `early-close-context.js` 状态行统一为英文。已通过 T0 与 163 项单元/契约测试（157 通过、6 项宿主参照物门控跳过）。
 
 > **0.9.0（2026-12-10）：角色与技能体系重构（含破坏性变更）。** 角色收敛为 5 个（`oracle`、
 > `designer`、`fixer`、`explorer`、`fast-generic`）：`librarian` 并入 `explorer`，删除 `observer`
@@ -133,7 +138,7 @@ Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署�
 桌面 App 的 `desktop` profile **只能通过桌面插件管理器管理**，不能使用 `dsh plugin --profile desktop`。在管理器的安装入口填写固定版本：
 
 ```text
-oh-my-dsh-slim@0.9.0
+oh-my-dsh-slim@0.9.1
 ```
 
 请按发布说明中的明确版本安装，不要依赖浮动 tag，也不要替换为持续变动的开发分支。
@@ -143,7 +148,7 @@ oh-my-dsh-slim@0.9.0
 以下 CLI 命令仅适用于非桌面管理的 profile：
 
 ```bash
-dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.0
+dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.1
 ```
 
 本地 checkout 也可——安装仓库根目录即可，其 export map 提供与发布包相同的模块：

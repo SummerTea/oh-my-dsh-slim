@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.9.0';
+    const VERSION = '0.9.1';
     const ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'fast-generic'];
     const ROLE_DESC_KEYS = {
       oracle: 'roleOracle',

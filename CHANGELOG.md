@@ -4,6 +4,25 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.1] — Tighten role prompts to upstream v3.0.9 fidelity
+
+- **Orchestrator and specialist prompts aligned to oh-my-opencode-slim v3.0.9** (plus `authors-preset.md`
+  for `fast-generic`), retaining only minimal DSH platform adaptations (`{{model}}` opener, `subagent_fixer`,
+  `subagent_designer`, `via send_message`, and the one-line Windows `pwsh` suffix).
+- **Removed pre-v3.0.9 bloat and duplicate catalogs:** dropped legacy multi-line `File Operations Rules`
+  (already owned dynamically by DSH's `tool:read`/`tool:glob`/`tool:grep`/`tool:write` sections),
+  static `<Agents>` duplication in `PERSONA`, stale `Background discipline` foreground-mode/UUID rules,
+  legacy `Design handoff` / `Todo continuity` bullets, `explorer`'s `Tools & Capabilities` catalog,
+  `fixer`'s `NO external research` line, and `fast-generic`'s hardcoded `Permissions:` card.
+- **Short descriptions and 0.2.2-rc.2+ wording:** aligned `ROLE_TABLE.explorer.description` verbatim
+  to upstream `SPECIALIST_DESCRIPTIONS`; updated `role-wording.js` / `roles.js` to detect the 0.2.2-rc.2+
+  `name` parameter shape and state that delegation returns an **agent name** instead of a durable subagent id
+  (keeping 0.2.0 and 0.2.1 wording intact); normalized `early-close-context.js` running/reported rows to English.
+- **Tests:** replaced bloat-pinning assertions in `test/upstream-prompts.test.mjs` with v3.0.9 fidelity
+  and anti-regression checks, and added 0.2.2-rc.2+ vs 0.2.1 wording cases in `test/role-wording.test.mjs`.
+- Verification: `node scripts/t0-validate.mjs` (`T0 OK`), `npm test` (163 tests: 157 passed, 0 failed,
+  6 host-reference-gated skips).
+
 ## [0.9.0] — Five roles, bundled skills, tools/MCP in the card
 
 **Breaking.** Role roster and defaults change; configs naming removed roles keep loading.

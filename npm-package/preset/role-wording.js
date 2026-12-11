@@ -20,6 +20,9 @@ function lifecycle(options) {
   // an id immediately), so wording that names the parameter would describe an
   // argument the model cannot pass.
   const schedulable = options.schedulable !== false;
+  // `named` is also a shape fact: 0.2.2-rc.2+ exposes a `name` parameter on
+  // tool-subagent and returns a model-facing agent name rather than a UUID.
+  const named = options.named === true;
   const mcpServerNames = options.mcps ?? [];
   const mcpToolList = mcpServerNames.map((serverName) => `mcp__${serverName}__*`).join('/');
   const foregroundMcpNote = schedulable && backgroundEnabled && continuable && mcpServerNames.length > 0
@@ -28,19 +31,21 @@ function lifecycle(options) {
       result: `(foreground run: this role's MCP tools (${mcpToolList}) were not mounted; prefer background + send_message when you need MCP research)`,
     }
     : undefined;
-  return { backgroundEnabled, continuable, schedulable, foregroundMcpNote };
+  return { backgroundEnabled, continuable, schedulable, named, foregroundMcpNote };
 }
 
 export function roleDescription(options) {
   const wording = providerWording(options.inheritsParentContext === true);
-  const { backgroundEnabled, continuable, schedulable, foregroundMcpNote } = lifecycle(options);
+  const { backgroundEnabled, continuable, schedulable, named, foregroundMcpNote } = lifecycle(options);
   return [wording.description, options.description]
     .filter((text) => typeof text === 'string' && text.length > 0).join(' Role profile: ')
     + (backgroundEnabled
       ? continuable
         ? schedulable
           ? ' This tool runs in the background by default, immediately returns a durable subagent id, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` starts a later turn in the same child conversation. Set `run_in_background: false` only when the user explicitly asked to wait in place — a foreground run locks this conversation until the child returns and makes the child one-shot (no send_message follow-up, no carried context).'
-          : ' This tool starts the child in the background, immediately returns a durable subagent id, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` starts a later turn in the same child conversation.'
+          : named
+            ? ' This tool starts the child in the background, immediately returns its agent name, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` steers it while running or continues its conversation after it finishes.'
+            : ' This tool starts the child in the background, immediately returns a durable subagent id, and keeps the child conversation available for later turns. When that run settles, the runtime sends the parent a notice containing its outcome and any final assistant message; `send_message` starts a later turn in the same child conversation.'
         : ' This call waits for the result by default. Set `run_in_background: true` to return a job id; collect with `job_output` and stop with `job_kill`.'
       : ' This call waits for the subagent and returns its result.')
     + (foregroundMcpNote?.description ?? '');
@@ -61,7 +66,8 @@ export function patchRoleTool(tool, options) {
   if (!tool || tool.name !== options.toolName) return tool;
   const parameters = { ...tool.parameters };
   const schedulable = Boolean(parameters.run_in_background);
-  const shaped = { ...options, schedulable };
+  const named = Boolean(parameters.name);
+  const shaped = { ...options, schedulable, named };
   if (parameters.prompt) parameters.prompt = { ...parameters.prompt, description: providerWording(options.inheritsParentContext === true).promptDescription };
   if (parameters.run_in_background) parameters.run_in_background = { ...parameters.run_in_background, description: schedulingDescription((options.backgroundMode ?? 'one-shot') === 'continuable') };
   // New rc.2 route fields remain native; retain their corresponding description
