@@ -57,7 +57,7 @@ const RUNTIME_DEFAULTS = {
 };
 
 const TOOL_NAMES = new Set([
-  'read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
+  'read', 'write', 'edit', 'apply_patch', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
   'web_search', 'web_fetch', 'skill', 'job_kill', 'job_list', 'job_output',
   'todo_write', 'ask_user_question', 'present', 'working_directory',
   // Delegation surface. Roles deny it by default (see defaults.json): a

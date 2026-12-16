@@ -4,6 +4,27 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.2] — DSH 0.3.0-rc.2 compatibility (retaining 0.2 support)
+
+- **Host version policy**: widened `engines.dsh` and all 11 optional peer dependencies to `>=0.2.0-rc.2 <0.4.0-0`; admitted `'0.3.0'` in `ADMITTED_PRERELEASE_CORES` and recorded `'0.3.0-rc.2'` first in `VERIFIED_HOST_VERSIONS` (`npm-package/lib/host-version.js`).
+- **Tool surface (`apply_patch` & `ToolsService`)**:
+  - Added `apply_patch` to default `deny` lists (`oracle`, `explorer`, `fast-generic` in `npm-package/preset/defaults.json`), `TOOL_NAMES` (`npm-package/preset/config.js`), and `KNOWN_TOOLS` (`npm-package/client/client.js`).
+  - Added `fitRoleRestriction()` (`npm-package/preset/role-composition.js`) keeping `tools.view()` on `0.2.x`, while on `0.3.0+` preserving `deny` entries (minus reserved `run_code`) and filtering `allow` against `tools.names(scope).restrictable` (or `tools.getAll()` on minimal mocks).
+  - Guarded `ctx.tools.get()` in role advertisement prompt sections (`npm-package/preset/roles.js`) against `TOOL_REGISTRY_UNAVAILABLE`.
+- **`AgentModel` child routing (`npm-package/preset/subagent-roles.js`)**:
+  - Updated `parentRoute()` to prefer `parent.model.current()` merged with `maxTokens` from `requestHeader().config` / `parent.options.maxTokens`, preventing stale `reasoningEffort` leaks across parent model switches.
+  - Added a scoped `agent/created` listener (`selectInitialModel`) calling `agent.model.select()` before step 1, and updated `agent/request` to schedule `agent.model.select()` for the next step while preserving the step-fixed `provider`/`model`/`reasoningEffort` and applying updated `temperature`/`maxTokens`.
+- **Web settings card (`npm-package/client/client.js` & manifests)**:
+  - Preferred `remote.models.catalog()` with fallback to `remote.session.modelCatalog()`, removed `'remote.session'` from hard `inject` in favor of optional `ctx.inject(['remote.models'|'remote.session'], child => ...)` child contexts (with `child.effect` cleanup) + `ctx.remote.$on('llm/adapters-updated')` refreshes, passed `fetchModelCatalog` rather than parent `ctx.remote` into `SettingsCard` (preventing Cordis `cannot get property "remote.models" without inject` crashes in `settings.section`), and removed `dsh.client.immediately: true` from both manifests so platform UI seeds load first.
+- **macOS ASAR packaged host resolution (`npm-package/preset/bridge.js`)**: updated `hostBaseUrl()` to match `/resources/app.asar/` case-insensitively while preserving the original path slice casing (`Contents/Resources/app.asar/` on macOS Desktop App, where `dsh-desktop-host`/`profile-boot` does not set `loader.config.bareModuleBaseUrl`).
+- **Cloned host reference**: updated `.slim/clonedeps.json` and `AGENTS.md` to reference `deepseek-harness` at `dsh-v0.3.0-rc.2`.
+- **Verification (`@deepseek-ai/dsh@0.3.0-rc.2` under Node `v24.22.3`)**:
+  - `node scripts/t0-validate.mjs` with `DSH_HOST_REFERENCE_DIR=/tmp/dsh-host-0.3.0-rc.2/node_modules`: `T0 OK` (including `HOST ROW AUDIT OK`: 104 host rows, 34 preset rows, 16 shared ids).
+  - Unit suite with `DSH_HOST_REFERENCE_DIR`: 168/168 passing, 0 skipped; host-free `npm test`: 162 pass, 0 fail, 6 expected host-reference skips.
+  - All 6 installed-host smoke invocations (`host-smoke`, `role-composition-smoke`, `model-switch-smoke`, `real-role-row-smoke`, and `web-host-smoke` normal & `OMDS_SYMLINK_ANCHOR=1`) passed against `/tmp/dsh-host-0.3.0-rc.2`.
+  - Real macOS `/Applications/DeepSeek Harness.app` ASAR verification (`0.3.0-rc.2`): `dsh plugin add` (both local checkout link and packed `./npm-package` tarball in isolated `DSH_HOME`) installed with 0 compatibility warnings; all 5 ASAR-compatible smokes passed; isolated headless desktop boot (`argv[1]` = ASAR `dsh-desktop-host`, no `bareModuleBaseUrl` override) loaded the user's `flash` preset config cleanly across settings, `agentPresets.select`, 5 role tools, bundled skills, and HTTP client/RPC routes.
+  - Settings card regression & live browser verification (`0.3.0-rc.2`): added strict-proxy and real-Cordis `Context`/`Service` regression checks in `test/client-card.test.mjs`, and verified in headless Chromium against an isolated DSH `0.3.0-rc.2` web host that **设置 → 极简角色委派** renders the full `oh-my-dsh-slim v0.9.2` settings card with zero console or page errors.
+
 ## [0.9.1] — Tighten role prompts to upstream v3.0.9 fidelity
 
 - **Orchestrator and specialist prompts aligned to oh-my-opencode-slim v3.0.9** (plus `authors-preset.md`

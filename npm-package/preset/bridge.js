@@ -43,7 +43,7 @@ export function hostBaseUrl() {
   if (cachedBase !== undefined) return cachedBase ?? undefined;
   cachedBase = null;
   const entry = typeof process.argv[1] === 'string' ? process.argv[1].split(String.fromCharCode(92)).join('/') : '';
-  const at = entry.indexOf(ASAR_MARKER);
+  const at = entry.toLowerCase().indexOf(ASAR_MARKER);
   if (at < 0) return undefined;
   const root = entry.slice(0, at + ASAR_MARKER.length - 1);
   cachedBase = pathToFileURL(root + '/dsh/node_modules/x/y.js').href;

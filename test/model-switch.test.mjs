@@ -7,7 +7,7 @@ const PRO = 'deepseek-v4-pro';
 const QWEN = 'openrouter/qwen3-coder';
 
 function harness({ profiles, info, agents }) {
-  const handlers = [];
+  const handlers = new Map();
   const warnings = [];
   const ctx = {
     logger: { warn: (...args) => warnings.push(args.join(' ')) },
@@ -26,7 +26,7 @@ function harness({ profiles, info, agents }) {
       return undefined;
     },
     effect: (factory) => factory(),
-    on: (event, handler) => { handlers.push(handler); return () => {}; },
+    on: (event, handler) => { handlers.set(event, handler); return () => {}; },
   };
   return { ctx, handlers, warnings };
 }
@@ -55,8 +55,9 @@ async function run({ profiles, info, roleId = 'oracle', agent, resolved, parent,
     : { get: (id) => (id === parentId ? parentAgent(parent) : undefined) };
   const { ctx, handlers, warnings } = harness({ profiles, info, agents });
   apply(ctx, { profileId: 'p' });
-  assert.equal(handlers.length, 1);
-  const result = await handlers[0]({ agent: agent ?? child(roleId, parent === undefined ? undefined : parentId) }, async () => resolved);
+  const requestHandler = handlers.get('agent/request');
+  assert.equal(typeof requestHandler, 'function');
+  const result = await requestHandler({ agent: agent ?? child(roleId, parent === undefined ? undefined : parentId) }, async () => resolved);
   return { result, warnings };
 }
 
@@ -346,10 +347,11 @@ test('a named profile is reread for every request', async () => {
   apply(ctx, { profileId: 'p' });
   const agent = child('oracle');
   const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 128000 };
-  const first = await handlers[0]({ agent }, async () => resolved);
+  const requestHandler = handlers.get('agent/request');
+  const first = await requestHandler({ agent }, async () => resolved);
   assert.equal(first.model, 'route-a');
   profiles.p.roles.oracle.model = 'route-b';
-  const second = await handlers[0]({ agent }, async () => resolved);
+  const second = await requestHandler({ agent }, async () => resolved);
   assert.equal(second.model, 'route-b');
 });
 
@@ -512,4 +514,72 @@ test('an unsupported effort warns once per role, route and level', async () => {
   assert.equal(first.warnings.length, 1);
   const second = await run({ profiles, info, resolved, roleId: 'explorer' });
   assert.equal(second.warnings.length, 0, 'the same fallback is not reported twice');
+});
+
+test('0.3 AgentModel: agent/created selects role route/effort and omits dropped effort before step 1', async () => {
+  const selected = [];
+  const { ctx, handlers } = harness({
+    profiles: profileFor('oracle', { provider: 'openrouter', model: 'qwen3-coder', effort: 'none', temperature: 0.2 }),
+    info: { [QWEN]: { reasoning: { efforts: [{ id: 'low' }] } } },
+  });
+  apply(ctx, { profileId: 'p' });
+  const agent = {
+    ...child('oracle'),
+    model: {
+      current: () => ({ provider: BASE, model: PRO, reasoningEffort: 'high' }),
+      select: (selection) => selected.push(selection),
+    },
+  };
+  await handlers.get('agent/created')({ agent });
+  assert.deepEqual(selected, [{ provider: 'openrouter', model: 'qwen3-coder' }]);
+});
+
+test('0.3 AgentModel: parentRoute prefers parent.model.current() over stale requestHeader reasoningEffort', async () => {
+  const selected = [];
+  const parent = {
+    options: { maxTokens: 32000 },
+    model: { current: () => ({ provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low' }) },
+    session: { requestHeader: () => ({ config: { provider: BASE, model: PRO, reasoningEffort: 'max', maxTokens: 64000 } }) },
+  };
+  const { ctx, handlers } = harness({
+    profiles: profileFor('oracle', { effort: 'none', temperature: 0.1 }),
+    info: { [QWEN]: { reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } } },
+    agents: { get: (id) => (id === 'parent-session' ? parent : undefined) },
+  });
+  apply(ctx, { profileId: 'p' });
+  const agent = {
+    ...child('oracle', 'parent-session'),
+    model: {
+      current: () => ({ provider: BASE, model: PRO, reasoningEffort: 'max' }),
+      select: (selection) => selected.push(selection),
+    },
+  };
+  await handlers.get('agent/created')({ agent });
+  assert.deepEqual(selected, [{ provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low' }]);
+});
+
+test('0.3 AgentModel: agent/request schedules next selection via agent.model.select() and preserves step-fixed route/effort', async () => {
+  const selected = [];
+  const { ctx, handlers } = harness({
+    profiles: profileFor('oracle', { provider: 'openrouter', model: 'qwen3-coder', effort: 'low', temperature: 0.2, maxTokens: 16000 }),
+    info: { [QWEN]: { reasoning: { efforts: [{ id: 'low' }] }, defaultMaxTokens: 32000 } },
+  });
+  apply(ctx, { profileId: 'p' });
+  const agent = {
+    ...child('oracle'),
+    model: {
+      current: () => ({ provider: BASE, model: PRO, reasoningEffort: 'high' }),
+      select: (selection) => selected.push(selection),
+    },
+  };
+  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1, maxTokens: 64000 };
+  const nextConfig = await handlers.get('agent/request')({ agent }, async () => resolved);
+  assert.deepEqual(selected, [{ provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low' }]);
+  assert.deepEqual(nextConfig, {
+    provider: BASE,
+    model: PRO,
+    reasoningEffort: 'high',
+    temperature: 0.2,
+    maxTokens: 16000,
+  });
 });

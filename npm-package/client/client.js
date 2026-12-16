@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.9.1';
+    const VERSION = '0.9.2';
     const ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'fast-generic'];
     const ROLE_DESC_KEYS = {
       oracle: 'roleOracle',
@@ -81,7 +81,7 @@ window.__ModuleLoader__.load({
     // preset/config.js (test/client-card.test.mjs fails if they drift) because the
     // server rejects any other name and the card must not stage it.
     const KNOWN_TOOLS = [
-      'read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
+      'read', 'write', 'edit', 'apply_patch', 'read_image', 'glob', 'grep', 'bash', 'pwsh',
       'web_search', 'web_fetch', 'skill', 'job_kill', 'job_list', 'job_output',
       'todo_write', 'ask_user_question', 'present', 'working_directory',
       'subagent', 'subagent_fork', 'subagent_oracle', 'subagent_designer',
@@ -1292,7 +1292,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function SettingsCard({ scope, connection, remote, t }) {
+    function SettingsCard({ scope, connection, remote, fetchModelCatalog, subscribeCatalog, t }) {
       const [snap, setSnap] = React.useState(scope.getSnapshot());
       React.useEffect(() => scope.subscribe(() => setSnap(scope.getSnapshot())), [scope]);
       // draft === undefined → clean (mirror the snapshot / profile config);
@@ -1318,15 +1318,30 @@ window.__ModuleLoader__.load({
       const [toast, setToast] = React.useState(null);
       const [models, setModels] = React.useState({ status: 'loading', groups: [] });
       const loadModels = React.useCallback(() => {
-        // DSH 0.1.2: the model catalog moved behind the host remote face
-        // (ctx.remote.session.modelCatalog()); 0.1.1's connection.api.llm is
-        // gone. Degrade to the error notice when the face is unavailable so
-        // the card still renders with configured values intact.
-        if (remote?.session?.modelCatalog === undefined) {
+        // DSH 0.3 moved the model catalog from `remote.session.modelCatalog()`
+        // to `remote.models.catalog()`. Prefer the injected-face fetcher wired
+        // by `apply` so Cordis never resolves uninjected dotted sub-services
+        // against the parent `ctx.remote`; keep direct `remote` fallback only
+        // for standalone callers, and guard synchronous throws so the card
+        // degrades to the error notice instead of crashing the settings slot.
+        let pending;
+        try {
+          if (typeof fetchModelCatalog === 'function') {
+            pending = fetchModelCatalog();
+          } else if (typeof remote?.models?.catalog === 'function') {
+            pending = remote.models.catalog();
+          } else if (typeof remote?.session?.modelCatalog === 'function') {
+            pending = remote.session.modelCatalog();
+          }
+        } catch {
           setModels({ status: 'error', groups: [] });
           return;
         }
-        Promise.resolve(remote.session.modelCatalog()).then((response) => {
+        if (pending === undefined) {
+          setModels({ status: 'error', groups: [] });
+          return;
+        }
+        Promise.resolve(pending).then((response) => {
           if (response?.ok !== true || response.value === undefined) {
             setModels({ status: 'error', groups: [] });
             return;
@@ -1344,8 +1359,12 @@ window.__ModuleLoader__.load({
           }));
           setModels({ status: 'ready', groups });
         }).catch(() => setModels({ status: 'error', groups: [] }));
-      }, [remote]);
-      React.useEffect(() => { loadModels(); }, [loadModels]);
+      }, [fetchModelCatalog, remote]);
+      React.useEffect(() => {
+        loadModels();
+        if (typeof subscribeCatalog !== 'function') return undefined;
+        return subscribeCatalog(loadModels);
+      }, [loadModels, subscribeCatalog]);
 
       const writable = snap.writable === true;
       const effective = snap.value ?? EMPTY_EFFECTIVE;
@@ -1978,11 +1997,10 @@ window.__ModuleLoader__.load({
 
     // ----------------------------------------------------------------- apply
     const name = NS;
-    // `remote` / `remote.session` exist on DSH 0.2 — the host's own Subagent
-    // settings page injects the same pair and calls
-    // `ctx.remote.session.modelCatalog()` for its model picker. Inject them so
-    // the card's dropdown gets the full provider/model catalog.
-    const inject = ['slots', 'locale', 'connection', 'remote', 'remote.session', 'configForms'];
+    // `remote` exists on both DSH 0.2 and 0.3; `remote.models` (0.3) and
+    // `remote.session` (0.2) are attached optionally inside `apply` so neither
+    // line blocks on the other's face.
+    const inject = ['slots', 'locale', 'connection', 'remote', 'configForms'];
 
     function apply(ctx) {
       const gaps = missingPrimitives(uiPrimitives);
@@ -1992,7 +2010,55 @@ window.__ModuleLoader__.load({
       }
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'oh-my-dsh-slim: dictionaries');
       const t = ctx.locale.bind(NS);
-      // DSH 0.2 desktop renders plugin configuration as a settings page: the
+      let modelsFace;
+      let sessionFace;
+      const catalogListeners = new Set();
+      const notifyCatalog = () => {
+        for (const listener of catalogListeners) listener();
+      };
+      const subscribeCatalog = (listener) => {
+        catalogListeners.add(listener);
+        return () => catalogListeners.delete(listener);
+      };
+      if (typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['remote.models'], (child) => {
+            const face = child?.remote?.models ?? child?.['remote.models'];
+            if (typeof face?.catalog !== 'function') return;
+            modelsFace = face;
+            notifyCatalog();
+            child.effect?.(() => () => {
+              if (modelsFace === face) {
+                modelsFace = undefined;
+                notifyCatalog();
+              }
+            }, 'oh-my-dsh-slim: remote.models');
+          });
+        } catch {}
+        try {
+          ctx.inject(['remote.session'], (child) => {
+            const face = child?.remote?.session ?? child?.['remote.session'];
+            if (typeof face?.modelCatalog !== 'function') return;
+            sessionFace = face;
+            notifyCatalog();
+            child.effect?.(() => () => {
+              if (sessionFace === face) {
+                sessionFace = undefined;
+                notifyCatalog();
+              }
+            }, 'oh-my-dsh-slim: remote.session');
+          });
+        } catch {}
+      }
+      const fetchModelCatalog = () => {
+        if (typeof modelsFace?.catalog === 'function') return modelsFace.catalog();
+        if (typeof sessionFace?.modelCatalog === 'function') return sessionFace.modelCatalog();
+        return undefined;
+      };
+      if (typeof ctx.remote?.$on === 'function') {
+        ctx.effect(() => ctx.remote.$on('llm/adapters-updated', notifyCatalog), 'oh-my-dsh-slim: catalog updates');
+      }
+      // DSH desktop renders plugin configuration as a settings page: the
       // settings shell draws the active `settings.section` entry (its own
       // General/Models pages and third-party cards such as dsh-better-sidebar
       // all register there). The older `plugins.item` slot is not rendered by
@@ -2005,7 +2071,7 @@ window.__ModuleLoader__.load({
         label: () => BUNDLED_PROFILE_NAME,
         locale: NS,
         inject: () => ({ t }),
-      }, () => React.createElement(SettingsCard, { t, scope, connection: ctx.connection, remote: ctx.remote })))), 'oh-my-dsh-slim: settings page');
+      }, () => React.createElement(SettingsCard, { t, scope, connection: ctx.connection, fetchModelCatalog, subscribeCatalog })))), 'oh-my-dsh-slim: settings page');
     }
 
     exports.name = name;

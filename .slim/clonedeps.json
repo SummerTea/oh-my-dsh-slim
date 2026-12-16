@@ -1,12 +1,12 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-09T00:00:00.000Z",
+  "updatedAt": "2026-12-15T00:00:00.000Z",
   "dependencies": [
     {
       "name": "deepseek-harness",
-      "resolvedVersion": "0.2.2-rc.5",
+      "resolvedVersion": "0.3.0-rc.2",
       "repoUrl": "https://github.com/deepseek-ai/deepseek-harness.git",
-      "ref": "dsh-v0.2.2-rc.5",
+      "ref": "dsh-v0.3.0-rc.2",
       "path": ".slim/clonedeps/repos/deepseek-ai__deepseek-harness",
       "reason": "Core harness source used by this project"
     },

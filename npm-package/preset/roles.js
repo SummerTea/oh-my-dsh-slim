@@ -535,8 +535,16 @@ export function createRolePlugin(rawConfig) {
         ctx.systemPrompt.section({
           name: 'ad:' + role.toolName,
           order: 116.45,
-          text: context => !seen.patched || ctx.tools.get(role.toolName, context.scope) === undefined
-            ? '' : rawConfig.definition.advertisement,
+          text: (context) => {
+            if (!seen.patched) return '';
+            try {
+              return ctx.tools.get(role.toolName, context.scope) === undefined
+                ? '' : rawConfig.definition.advertisement;
+            } catch (error) {
+              if (error?.code === 'TOOL_REGISTRY_UNAVAILABLE') return '';
+              throw error;
+            }
+          },
         });
       }
       if (!seen.patched) {

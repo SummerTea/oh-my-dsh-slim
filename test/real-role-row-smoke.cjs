@@ -55,7 +55,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'fast-generic': { enable
     fs.writeFileSync(configPath, yaml.dump(rows));
     fs.writeFileSync(path.join(temporary, 'package.json'), JSON.stringify({ name: 'omds-real-role-smoke', private: true }));
     const smokeHome = path.join(temporary, 'home'); fs.mkdirSync(smokeHome);
-    const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-real-role-smoke', startedBundles: [], bundles: [], overlays: [] };
+    const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-real-role-smoke', startedBundles: [], bundles: [], overlays: [], overlayPaths: [] };
     ctx = await boot('omds-real-role-smoke', configPath, [], (root) => { root.provide('profileContext', profileContext); }, pathToFileURL(anchor).href);
     log('booted');
 
@@ -79,7 +79,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'fast-generic': { enable
         text: assembly.sections.map((section) => String(section.text)).join('\n'),
         // 0.2.2 detaches tool declarations from the assembly waterfall; the
         // admitted set is carried on the assembly context instead.
-        tools: context.toolSet ? [...context.toolSet.view(context.scope).keys()] : assembly.tools ? assembly.tools.map((tool) => tool.name) : (context.agent?.ctx?.tools?.schemas?.(context.scope) ?? []).map((tool) => tool.name),
+        tools: context.toolStep ? context.toolStep.declarations.map((tool) => tool.name) : context.toolSet ? [...context.toolSet.view(context.scope).keys()] : assembly.tools ? assembly.tools.map((tool) => tool.name) : (context.agent?.ctx?.tools?.schemas?.(context.scope) ?? []).map((tool) => tool.name),
       });
       return next();
     });
@@ -104,6 +104,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'fast-generic': { enable
       // 0.2.2 fixes the model selection before prompt assembly; give the
       // fixture a route so the child inherits one through the parent header.
       parent.options = { ...parent.options, provider: 'fixture', model: 'fixture-model' };
+      parent.model?.select?.({ provider: 'fixture', model: 'fixture-model' });
         const tool = c.tools.get('subagent_fast_generic', scope.scopeOf(parent.ctx));
         assert.ok(tool, 'the production role row registered its tool');
         const result = await tool.execute({ description: 'real role row probe', prompt: 'smoke' }, { agent: parent, signal: new AbortController().signal });
@@ -119,7 +120,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({ roles: { 'fast-generic': { enable
         assert.match(assembly.text, /You are a fast generic execution agent for routine mechanical command work/, 'the fast-generic persona reaches the child');
         const shellTool = process.platform === 'win32' ? 'pwsh' : 'bash';
         for (const name of ['read', 'glob', 'grep', shellTool]) assert.ok(assembly.tools.includes(name), 'fast-generic keeps ' + name);
-        for (const name of ['edit', 'write', 'skill', 'job_kill', 'job_list', 'job_output', 'todo_write', 'ask_user_question']) {
+        for (const name of ['edit', 'apply_patch', 'write', 'skill', 'job_kill', 'job_list', 'job_output', 'todo_write', 'ask_user_question']) {
           assert.ok(!assembly.tools.includes(name), 'fast-generic must not have ' + name + ': ' + JSON.stringify(assembly.tools));
         }
         assert.ok(!assembly.tools.some((name) => name.startsWith('subagent_')), 'fast-generic cannot delegate: ' + JSON.stringify(assembly.tools));

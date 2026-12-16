@@ -48,7 +48,7 @@ const log = (...args) => console.log('[model-switch-smoke]', ...args);
     fs.writeFileSync(configPath, yaml.dump(rows));
     fs.writeFileSync(path.join(temporary, 'package.json'), JSON.stringify({ name: 'omds-model-switch-smoke', private: true }));
     const smokeHome = path.join(temporary, 'home'); fs.mkdirSync(smokeHome);
-    const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-model-switch-smoke', startedBundles: [], bundles: [], overlays: [] };
+    const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-model-switch-smoke', startedBundles: [], bundles: [], overlays: [], overlayPaths: [] };
     ctx = await boot('omds-model-switch-smoke', configPath, [], (root) => { root.provide('profileContext', profileContext); }, pathToFileURL(anchor).href);
     log('booted');
 
@@ -99,6 +99,7 @@ const log = (...args) => console.log('[model-switch-smoke]', ...args);
           const rootId = 'model-switch-root-' + randomUUID();
           const parent = (await c.agents.create({ sessionId: rootId, meta: { cwd: process.cwd() } })).agent;
           parent.options = { ...parent.options, provider: 'fake', model: 'route-a', reasoningEffort: 'max', maxTokens: 128000 };
+          parent.model?.select?.({ provider: 'fake', model: 'route-a', reasoningEffort: 'max' });
 
           // The "follow the session" path reads three host primitives on every
           // child request: the child's parentSession, the live agents registry,

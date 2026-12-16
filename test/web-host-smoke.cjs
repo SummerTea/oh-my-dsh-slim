@@ -64,11 +64,17 @@ async function rpc(method, payload = {}) {
     const baseRows = loadPatch('@deepseek-ai/dsh-base').flatMap(p => p.insert ?? []);
     for (const row of baseRows) if (['session-title-llm', 'hmr'].includes(row.id)) row.disabled = true;
     const webPatches = loadPatch('@deepseek-ai/dsh-web-app');
-    // No native desktop directory dialog exists under ELECTRON_RUN_AS_NODE.
-    // This optional UI-only row is unrelated to HTTP/auth/profile transport.
-    for (const patch of webPatches) for (const row of patch.insert ?? []) {
-      if (row.id === 'directory-picker') row.disabled = true;
-      if (row.id === 'web-runtime') row.config.printUrl = false;
+    // No native desktop directory dialog exists under ELECTRON_RUN_AS_NODE, and
+    // temporary/ isolates host rows by file URL without populating
+    // temporary/node_modules with unrelated host packages such as @deepseek-ai/dsh-file-reference.
+    // Clearing explicit typert-loader packages keeps it active on mounted entries.
+    for (const patch of webPatches) {
+      if (patch.id === 'typert-loader' && Array.isArray(patch.config?.packages)) patch.config.packages = [];
+      for (const row of patch.insert ?? []) {
+        if (row.id === 'directory-picker') row.disabled = true;
+        if (row.id === 'web-runtime') row.config.printUrl = false;
+        if (row.id === 'typert-loader' && Array.isArray(row.config?.packages)) row.config.packages = [];
+      }
     }
     // Resolve all host rows at the installed anchor, never from the temporary
     // configuration directory. This also works with npm-prefix/non-ASAR hosts.
@@ -92,7 +98,7 @@ async function rpc(method, payload = {}) {
     writeBundle('omds-web-smoke-bundle', webPatches);
     fs.cpSync(packageDir, path.join(temporary, 'node_modules', 'oh-my-dsh-slim'), { recursive: true, dereference: true });
     fs.writeFileSync(path.join(temporary, 'package.json'), JSON.stringify({ name: 'omds-web-smoke', private: true, dsh: { profile: { bundles: BUNDLES } } }));
-    const profileContext = { home: process.env.DSH_HOME, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-web-smoke', startedBundles: [], bundles: BUNDLES, overlays: [] };
+    const profileContext = { home: process.env.DSH_HOME, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-web-smoke', startedBundles: [], bundles: BUNDLES, overlays: [], overlayPaths: [] };
     const start = async patches => {
       ctx = await boot('omds-web-smoke', configPath, patches, root => {
         root.provide('profileContext', profileContext);
@@ -121,27 +127,39 @@ async function rpc(method, payload = {}) {
       const scope = await hostImport('@deepseek-ai/dsh-scope');
       const probe = scope.createScope(ctx, Symbol('omds-web-tool-probe'));
       try {
-        // The plugin's own visibility read (dsh-tool-web uses the same
-        // `tools.get(name, scope)` shape for its prompt sections); view() only
-        // lists agent-session restrictable tools and stays empty here.
-        const visible = name => probe.ctx.get('tools').get(name, scope.scopeOf(probe.ctx)) !== undefined;
+        const probeTools = probe.ctx.get('tools');
+        const usesWebReadiness = typeof probeTools.names === 'function' || toolWeb.inject?.includes('web');
+        const visible = name => usesWebReadiness
+          ? probeTools.names(scope.scopeOf(probe.ctx)).known.has(name)
+          : probeTools.get(name, scope.scopeOf(probe.ctx)) !== undefined;
         assert.ok(!visible('web_search') && !visible('web_fetch'),
           'the host tool-web row must stay disabled in web mode, or the preset row is not the only source');
-        // The loader resolves a row's config through the plugin's own schema and
-        // supplies its injected services before apply(); mirror both so the
-        // preset's raw row config is what the probe mounts.
+        const webStub = { searchReady: async () => true, fetchReady: async () => true };
+        const agentsStub = { list: () => [], get: () => undefined };
         toolWeb.apply(new Proxy(probe.ctx, { get(target, key) {
-          return key === 'systemPrompt' || key === 'tools' ? target.get(key) : Reflect.get(target, key);
+          if (key === 'systemPrompt' || key === 'tools' || key === 'logger') return target.get(key);
+          if (usesWebReadiness && key === 'web') return webStub;
+          if (usesWebReadiness && key === 'agents') return agentsStub;
+          return Reflect.get(target, key);
         } }), toolWeb.Config(row.config ?? {}));
         assert.ok(visible('web_search'), 'preset session exposes web_search');
         assert.ok(visible('web_fetch'), 'preset session exposes web_fetch — the 0.6.0 tool-web fetch:false regression');
       } finally { await probe.dispose(); }
       console.log('WEB_TOOL_CATALOG_PASS');
     }
+    const resolveAuthUrl = (hostCtx, baseUrl) => {
+      const conn = hostCtx.get('connection');
+      if (typeof conn?.authenticatedUrl === 'function') return conn.authenticatedUrl(baseUrl);
+      const entries = [];
+      hostCtx.emit(hostCtx.get('webServer'), 'webserver/entry-url', baseUrl, entries);
+      const match = entries.find((entry) => typeof entry?.url === 'string' && entry.url.includes('token='));
+      assert.ok(match, 'webserver/entry-url supplied an authenticated entry URL');
+      return match.url;
+    };
     assert.equal((await request('/omds/profile-list', { body: {} })).status, 401);
     assert.equal((await request('/omds/profile-list', { body: {}, headers: { host: 'evil.invalid' } })).status, 403);
     assert.equal((await request('/omds/profile-list', { body: {}, headers: { origin: 'http://evil.invalid' } })).status, 403);
-    const authenticated = new URL(ctx.get('connection').authenticatedUrl(`http://127.0.0.1:${port}/`));
+    const authenticated = new URL(resolveAuthUrl(ctx, `http://127.0.0.1:${port}/`));
     const exchange = await request(authenticated.pathname + authenticated.search, { method: 'GET' });
     assert.equal(exchange.status, 303); assert.ok(exchange.headers['set-cookie']?.length);
     cookie = exchange.headers['set-cookie'][0].split(';')[0];
@@ -204,7 +222,7 @@ async function rpc(method, payload = {}) {
     const restart = readProfilePatches('omds-web-smoke', profileContext);
     await ctx.fiber.dispose(); ctx = undefined; cookie = undefined;
     await start(restart);
-    const restartUrl = new URL(ctx.get('connection').authenticatedUrl(`http://127.0.0.1:${port}/`));
+    const restartUrl = new URL(resolveAuthUrl(ctx, `http://127.0.0.1:${port}/`));
     const nextExchange = await request(restartUrl.pathname + restartUrl.search, { method: 'GET' }); assert.equal(nextExchange.status, 303); cookie = nextExchange.headers['set-cookie'][0].split(';')[0];
     const persisted = await rpc('profile-list'); assert.equal(persisted.ok, true); assert.equal(persisted.value.defaultProfileId, first.id); assert.equal(persisted.value.profiles.find(p => p.id === first.id).revision, saved.value.revision);
     const bundledRestart = ctx.get('settings').describe().find(row => row.ns === 'oh-my-dsh-slim');

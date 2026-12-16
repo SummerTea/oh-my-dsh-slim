@@ -8,9 +8,11 @@ import { registerProfileTransport } from '../npm-package/lib/profile-transport.j
 function owner(connection = {}) {
   const disposers = [];
   const routes = [];
+  const webServer = { register(route) { routes.push(route); return () => routes.splice(routes.indexOf(route), 1); } };
   const child = { connection,
     effect(callback) { const dispose = callback(); if (typeof dispose === 'function') disposers.push(dispose); return dispose; },
-    webServer: { register(route) { routes.push(route); return () => routes.splice(routes.indexOf(route), 1); } },
+    get(key) { return key === 'webServer' ? webServer : undefined; },
+    webServer,
   };
   return { child, routes, dispose() { for (const cleanup of disposers.reverse()) cleanup(); } };
 }
@@ -99,17 +101,26 @@ test('actual host register fences before bridge, forwards native handler and pee
   assert.equal(fixture.routes.length, 1);
   assert.equal(fixture.routes[0].kind, 'prefix');
   assert.equal(fixture.routes[0].path, '/omds');
-  for (const rejection of [401, 403]) {
-    const res = { writeHead(status) { this.status = status; }, end(text) { this.text = text; } };
-    await fixture.routes[0].handler({ admission: { rejection } }, res);
-    assert.equal(res.status, rejection);
-    assert.equal(res.text, rejection === 401 ? 'unauthorized' : 'forbidden');
-    assert.equal(bridged, 0, 'denial happens before any parsing/backend bridge');
+  if (fixture.routes[0].auth === 'required') {
+    const res = {};
+    await fixture.routes[0].handler({ headers: {} }, res, undefined);
+    assert.equal(bridged, 0, 'requests without an authenticated peer never reach bridge');
+    await fixture.routes[0].handler({ headers: {} }, res, peer);
+    assert.deepEqual(res.result, { ok: true, value: ['profile'] });
+    assert.equal(bridged, 1);
+  } else {
+    for (const rejection of [401, 403]) {
+      const res = { writeHead(status) { this.status = status; }, end(text) { this.text = text; } };
+      await fixture.routes[0].handler({ admission: { rejection } }, res);
+      assert.equal(res.status, rejection);
+      assert.equal(res.text, rejection === 401 ? 'unauthorized' : 'forbidden');
+      assert.equal(bridged, 0, 'denial happens before any parsing/backend bridge');
+    }
+    const response = {};
+    await fixture.routes[0].handler({ admission: { peer } }, response);
+    assert.deepEqual(response.result, { ok: true, value: ['profile'] });
+    assert.equal(bridged, 1);
   }
-  const response = {};
-  await fixture.routes[0].handler({ admission: { peer } }, response);
-  assert.deepEqual(response.result, { ok: true, value: ['profile'] });
-  assert.equal(bridged, 1);
   fixture.dispose();
   assert.equal(fixture.routes.length, 0, 'caller-owned route cleanup');
 });

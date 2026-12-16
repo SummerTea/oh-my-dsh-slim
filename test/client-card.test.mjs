@@ -3,9 +3,9 @@
 // ModuleLoader bundle under a mocked window/host (react + ui primitives +
 // settingsScope + slots) and asserts the export face, the card registration
 // contract, the old-host degradation guard, and the pure write-planner.
-import { readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateConfigDocument, TOOL_NAMES } from '../npm-package/preset/config.js';
 
 const clientPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'npm-package', 'client', 'client.js');
@@ -1007,6 +1007,308 @@ console.log('\n[rc.2 contract + manifest metadata]');
     const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', manifestPath), 'utf8'));
     check(manifest.exports['./client'] === expectedClient, manifestPath + ': client export resolves the restored bundle');
     check(manifest.dsh.client.platform === 'web' && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager') && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'), manifestPath + ': rc.2 browser dependency owners are declared');
+    check(manifest.dsh.client.immediately === undefined, manifestPath + ': client waits for platform seeds instead of setting immediately:true');
+  }
+}
+
+console.log('\n[0.3 model catalog + apply_patch contract]');
+{
+  check(card.KNOWN_TOOLS.includes('apply_patch'), 'KNOWN_TOOLS exposes apply_patch');
+  check(card.inject.includes('remote') && !card.inject.includes('remote.session') && !card.inject.includes('remote.models'),
+    `inject declares generic remote without hard-requiring 0.2 or 0.3 sub-faces (${JSON.stringify(card.inject)})`);
+  check(source.includes('remote?.models?.catalog') && source.includes('remote?.session?.modelCatalog'),
+    'loadModels prefers 0.3 remote.models.catalog() and keeps 0.2 remote.session.modelCatalog() fallback');
+  check(source.includes("ctx.remote.$on('llm/adapters-updated'"), 'apply subscribes to llm/adapters-updated refreshes');
+
+  const injectedFaces = [];
+  const adapterListeners = [];
+  const mockScope = { getSnapshot: () => ({ writable: true, value: {}, base: {}, user: {} }), subscribe: () => () => {}, write: async () => {} };
+  let cardProps;
+  card.apply({
+    effect: (fn) => { fn(); return () => {}; },
+    inject: (deps, fn) => { injectedFaces.push(deps); fn(); return () => {}; },
+    locale: { register: () => {}, bind: () => (k) => k },
+    connection: { api: {} },
+    remote: { $on: (evt, cb) => { adapterListeners.push({ evt, cb }); return () => {}; } },
+    configForms: { get: () => mockScope, whileServed: (_n, cb) => { cb(); return () => {}; } },
+    slots: { inject: (_s, fn) => fn(), register: (_o, factory) => { cardProps = factory().props; return () => {}; } },
+  });
+  check(injectedFaces.some((d) => d.includes('remote.models')) && injectedFaces.some((d) => d.includes('remote.session')),
+    'apply hooks optional remote.models and remote.session attachments');
+  check(adapterListeners.some((entry) => entry.evt === 'llm/adapters-updated'), 'apply registers llm/adapters-updated listener');
+  check(typeof cardProps?.subscribeCatalog === 'function', 'SettingsCard receives subscribeCatalog callback');
+}
+
+console.log('\n[strict inject proxy: 0.3 / 0.2 / startup remote isolation]');
+{
+  function runStrictHost({ modelsFace, sessionFace } = {}) {
+    const disposers = { models: [], session: [] };
+    let registeredFactory;
+    const makeRemoteProxy = (allowed) => {
+      const target = { $on: () => () => {} };
+      Object.defineProperty(target, 'models', {
+        enumerable: true,
+        get() {
+          if (allowed !== 'remote.models') throw new Error('cannot get property "remote.models" without inject');
+          return modelsFace;
+        },
+      });
+      Object.defineProperty(target, 'session', {
+        enumerable: true,
+        get() {
+          if (allowed !== 'remote.session') throw new Error('cannot get property "remote.session" without inject');
+          return sessionFace;
+        },
+      });
+      return target;
+    };
+    const mockScope = { getSnapshot: () => ({ writable: true, value: {}, base: {}, user: {} }), subscribe: () => () => {}, write: async () => {} };
+    const ctx = {
+      effect: (fn) => { fn(); return () => {}; },
+      inject: (deps, fn) => {
+        const dep = deps[0];
+        if (dep === 'remote.models' && modelsFace !== undefined) {
+          const child = {
+            remote: makeRemoteProxy('remote.models'),
+            effect: (cb) => {
+              const dispose = cb();
+              if (typeof dispose === 'function') disposers.models.push(dispose);
+              return () => {};
+            },
+          };
+          fn(child);
+        } else if (dep === 'remote.session' && sessionFace !== undefined) {
+          const child = {
+            remote: makeRemoteProxy('remote.session'),
+            effect: (cb) => {
+              const dispose = cb();
+              if (typeof dispose === 'function') disposers.session.push(dispose);
+              return () => {};
+            },
+          };
+          fn(child);
+        }
+        return () => {};
+      },
+      locale: { register: () => {}, bind: () => (k) => k },
+      connection: { api: {} },
+      remote: makeRemoteProxy(undefined),
+      configForms: { get: () => mockScope, whileServed: (_n, cb) => { cb(); return () => {}; } },
+      slots: {
+        inject: (_s, fn) => fn(),
+        register: (_o, factory) => { registeredFactory = factory; return () => {}; },
+      },
+    };
+    card.apply(ctx);
+    return {
+      props: registeredFactory().props,
+      disposeModels: () => disposers.models.splice(0).forEach((d) => d()),
+      disposeSession: () => disposers.session.splice(0).forEach((d) => d()),
+    };
+  }
+
+  // Simulate SettingsCard.loadModels against props passed by apply()
+  async function invokeCatalogFromProps(props) {
+    if (typeof props.fetchModelCatalog === 'function') return await props.fetchModelCatalog();
+    if (typeof props.remote?.models?.catalog === 'function') return await props.remote.models.catalog();
+    if (typeof props.remote?.session?.modelCatalog === 'function') return await props.remote.session.modelCatalog();
+    return undefined;
+  }
+
+  // 1) DSH 0.3 topology: remote.models has catalog(), remote.session exists without modelCatalog()
+  {
+    const host = runStrictHost({
+      modelsFace: { catalog: async () => ({ ok: true, value: { groups: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }] }] } }) },
+      sessionFace: {},
+    });
+    check(host.props.remote === undefined, '0.3 strict host: apply does not forward parent ctx.remote to SettingsCard');
+    check(typeof host.props.fetchModelCatalog === 'function', '0.3 strict host: apply passes fetchModelCatalog callback');
+    let fetched;
+    let threw;
+    try {
+      fetched = await invokeCatalogFromProps(host.props);
+    } catch (error) {
+      threw = error;
+    }
+    check(threw === undefined && fetched?.ok === true && fetched?.value?.groups?.[0]?.id === 'p',
+      `0.3 strict host: catalog resolves without parent remote inject crash${threw ? ` (${threw.message})` : ''}`);
+    let notified = 0;
+    const unsub = host.props.subscribeCatalog(() => { notified++; });
+    host.disposeModels();
+    let afterDispose;
+    let disposeThrew;
+    try {
+      afterDispose = await invokeCatalogFromProps(host.props);
+    } catch (error) {
+      disposeThrew = error;
+    }
+    unsub();
+    check(disposeThrew === undefined && notified >= 1 && afterDispose === undefined,
+      `0.3 strict host: retiring remote.models clears face and notifies listeners${disposeThrew ? ` (${disposeThrew.message})` : ''}`);
+  }
+
+  // 2) DSH 0.2 topology: remote.models absent, remote.session has modelCatalog()
+  {
+    const host = runStrictHost({
+      modelsFace: undefined,
+      sessionFace: { modelCatalog: async () => ({ ok: true, value: { groups: [{ id: 'p2', name: 'P2', models: [{ id: 'm2', name: 'M2' }] }] } }) },
+    });
+    check(host.props.remote === undefined, '0.2 strict host: apply does not forward parent ctx.remote to SettingsCard');
+    check(typeof host.props.fetchModelCatalog === 'function', '0.2 strict host: apply passes fetchModelCatalog callback');
+    let fetched;
+    let threw;
+    try {
+      fetched = await invokeCatalogFromProps(host.props);
+    } catch (error) {
+      threw = error;
+    }
+    check(threw === undefined && fetched?.ok === true && fetched?.value?.groups?.[0]?.id === 'p2',
+      `0.2 strict host: session modelCatalog resolves without parent remote inject crash${threw ? ` (${threw.message})` : ''}`);
+    let notified = 0;
+    const unsub = host.props.subscribeCatalog(() => { notified++; });
+    host.disposeSession();
+    let afterDispose;
+    let disposeThrew;
+    try {
+      afterDispose = await invokeCatalogFromProps(host.props);
+    } catch (error) {
+      disposeThrew = error;
+    }
+    unsub();
+    check(disposeThrew === undefined && notified >= 1 && afterDispose === undefined,
+      `0.2 strict host: retiring remote.session clears face and notifies listeners${disposeThrew ? ` (${disposeThrew.message})` : ''}`);
+  }
+
+  // 3) Startup without either face active yet
+  {
+    const host = runStrictHost({ modelsFace: undefined, sessionFace: undefined });
+    let fetched;
+    let threw;
+    try {
+      fetched = await invokeCatalogFromProps(host.props);
+    } catch (error) {
+      threw = error;
+    }
+    check(threw === undefined && fetched === undefined,
+      `startup without sub-faces: returns undefined cleanly without throwing${threw ? ` (${threw.message})` : ''}`);
+  }
+}
+
+console.log('\n[real Cordis dotted remote service isolation]');
+{
+  const referenceDir = process.env.DSH_HOST_REFERENCE_DIR
+    ? resolve(process.env.DSH_HOST_REFERENCE_DIR)
+    : fileURLToPath(new URL('../../dsh-host-reference/dsh/node_modules/', import.meta.url));
+  const cordisFile = join(referenceDir, '@deepseek-ai', 'cordis', 'lib', 'index.js');
+  if (!existsSync(cordisFile)) {
+    console.log(`  SKIP  actual Cordis integration unavailable at ${cordisFile}; set DSH_HOST_REFERENCE_DIR to run`);
+  } else {
+    const { Context, Service } = await import(pathToFileURL(cordisFile).href);
+    const mockScope = { getSnapshot: () => ({ writable: true, value: {}, base: {}, user: {} }), subscribe: () => () => {}, write: async () => {} };
+
+    async function mountCardOnRealCordis({ provideModels, provideSession }) {
+      const root = new Context();
+      let registeredFactory;
+      root.provide('slots', {
+        inject: (_s, fn) => fn(),
+        register: (_o, factory) => { registeredFactory = factory; return () => {}; },
+      });
+      root.provide('locale', { register: () => {}, bind: () => (k) => k });
+      root.provide('connection', { api: {} });
+      root.provide('configForms', { get: () => mockScope, whileServed: (_n, cb) => { cb(); return () => {}; } });
+
+      class Remote extends Service {
+        constructor(c) { super(c, 'remote'); }
+        $on() { return () => {}; }
+      }
+      await root.plugin(Remote);
+
+      let modelsFiber;
+      if (provideModels) {
+        class RemoteModels extends Service {
+          constructor(c) { super(c, 'remote.models'); }
+          async catalog() {
+            return { ok: true, value: { groups: [{ id: 'ds', name: 'DeepSeek', models: [{ id: 'deepseek-chat', name: 'Chat' }] }] } };
+          }
+        }
+        modelsFiber = await root.plugin(RemoteModels);
+      }
+
+      let sessionFiber;
+      if (provideSession) {
+        class RemoteSession extends Service {
+          constructor(c) { super(c, 'remote.session'); }
+        }
+        if (typeof provideSession === 'object') Object.assign(RemoteSession.prototype, provideSession);
+        sessionFiber = await root.plugin(RemoteSession);
+      }
+
+      const cardFiber = await root.plugin(card);
+      const props = registeredFactory?.()?.props;
+      return { root, cardFiber, modelsFiber, sessionFiber, props };
+    }
+
+    async function readViaProps(props) {
+      if (typeof props?.fetchModelCatalog === 'function') return await props.fetchModelCatalog();
+      if (typeof props?.remote?.models?.catalog === 'function') return await props.remote.models.catalog();
+      if (typeof props?.remote?.session?.modelCatalog === 'function') return await props.remote.session.modelCatalog();
+      return undefined;
+    }
+
+    // 0.3 topology on real Cordis
+    {
+      const env = await mountCardOnRealCordis({ provideModels: true, provideSession: true });
+      check(env.props?.remote === undefined, 'real Cordis 0.3: SettingsCard does not receive parent ctx.remote');
+      let fetched;
+      let threw;
+      try {
+        fetched = await readViaProps(env.props);
+      } catch (error) {
+        threw = error;
+      }
+      check(threw === undefined && fetched?.ok === true && fetched?.value?.groups?.[0]?.id === 'ds',
+        `real Cordis 0.3: catalog resolves cleanly via injected remote.models child${threw ? ` (${threw.message})` : ''}`);
+
+      let notified = 0;
+      const unsub = env.props?.subscribeCatalog?.(() => { notified++; });
+      await env.modelsFiber.dispose();
+      let afterDispose;
+      let disposeThrew;
+      try {
+        afterDispose = await readViaProps(env.props);
+      } catch (error) {
+        disposeThrew = error;
+      }
+      unsub?.();
+      check(disposeThrew === undefined && notified >= 1 && afterDispose === undefined,
+        `real Cordis 0.3: disposing remote.models retires face and notifies listeners${disposeThrew ? ` (${disposeThrew.message})` : ''}`);
+      await env.cardFiber.dispose();
+      await env.sessionFiber?.dispose();
+    }
+
+    // 0.2 topology on real Cordis
+    {
+      const env = await mountCardOnRealCordis({
+        provideModels: false,
+        provideSession: {
+          async modelCatalog() {
+            return { ok: true, value: { groups: [{ id: 'ds2', name: 'DeepSeek 0.2', models: [{ id: 'deepseek-reasoner', name: 'R1' }] }] } };
+          },
+        },
+      });
+      check(env.props?.remote === undefined, 'real Cordis 0.2: SettingsCard does not receive parent ctx.remote');
+      let fetched;
+      let threw;
+      try {
+        fetched = await readViaProps(env.props);
+      } catch (error) {
+        threw = error;
+      }
+      check(threw === undefined && fetched?.ok === true && fetched?.value?.groups?.[0]?.id === 'ds2',
+        `real Cordis 0.2: modelCatalog resolves cleanly via injected remote.session child${threw ? ` (${threw.message})` : ''}`);
+      await env.cardFiber.dispose();
+      await env.sessionFiber?.dispose();
+    }
   }
 }
 console.log(failures === 0 ? '\nCLIENT CARD: ALL CHECKS PASSED' : `\nCLIENT CARD: ${failures} CHECK(S) FAILED`);

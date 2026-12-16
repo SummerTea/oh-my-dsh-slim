@@ -107,9 +107,21 @@ function parentRoute(ctx, agent) {
   try { agents = ctx.get('agents'); } catch { return undefined; }
   try {
     const parent = typeof agents?.get === 'function' ? agents.get(parentId) : undefined;
-    const config = parent?.session?.requestHeader?.()?.config;
-    if (!text(config?.provider) || !text(config?.model)) return undefined;
-    return config;
+    const headerConfig = parent?.session?.requestHeader?.()?.config;
+    const selected = typeof parent?.model?.current === 'function' ? parent.model.current() : undefined;
+    if (text(selected?.provider) && text(selected?.model)) {
+      const maxTokens = typeof headerConfig?.maxTokens === 'number'
+        ? headerConfig.maxTokens
+        : parent?.options?.maxTokens;
+      return {
+        provider: selected.provider,
+        model: selected.model,
+        ...(text(selected.reasoningEffort) ? { reasoningEffort: selected.reasoningEffort } : {}),
+        ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
+      };
+    }
+    if (!text(headerConfig?.provider) || !text(headerConfig?.model)) return undefined;
+    return headerConfig;
   } catch {
     // A disposed or half-torn-down parent must not break the child's request:
     // falling back to the resolved route is the pre-existing behaviour.
@@ -350,18 +362,80 @@ async function requestConfig(ctx, payload, resolved) {
   return next;
 }
 
-/** Apply the row: one standing listener for every role in this preset. */
+/**
+ * On DSH 0.3+, preStep fixes the child's route/effort from `agent.model.current()`
+ * before `agent/request` runs, so apply any role route/effort override at
+ * `agent/created` (before step 1) via `agent.model.select()`.
+ */
+async function selectInitialModel(ctx, agent) {
+  if (!isSubagent(agent) || typeof agent?.model?.select !== 'function') return;
+  const base = typeof agent.model.current === 'function' ? agent.model.current() : undefined;
+  const seed = {
+    ...(base ?? {}),
+    ...(typeof agent?.options?.maxTokens === 'number' ? { maxTokens: agent.options.maxTokens } : {}),
+  };
+  const nextConfig = await requestConfig(ctx, { agent }, seed);
+  if (nextConfig === undefined) return;
+  const changed = nextConfig.provider !== base?.provider
+    || nextConfig.model !== base?.model
+    || nextConfig.reasoningEffort !== base?.reasoningEffort;
+  if (!changed || !text(nextConfig.provider) || !text(nextConfig.model)) return;
+  agent.model.select({
+    provider: nextConfig.provider,
+    model: nextConfig.model,
+    ...(text(nextConfig.reasoningEffort) ? { reasoningEffort: nextConfig.reasoningEffort } : {}),
+  });
+}
+
+async function inPresetScope(ctx, agent, scopeModule) {
+  if (!scopeModule) return true;
+  const scope = await scopeModule;
+  const owner = scope.scopeOf(ctx);
+  return owner !== undefined && Boolean(agent?.ctx) && scope.scopeChainOf(scope.scopeOf(agent.ctx)).includes(owner);
+}
+
+/** Apply the row: standing listeners for every role in this preset. */
 export function apply(ctx, config = {}) {
   bindProfileContext(ctx, config.profileId);
   const scopeModule = ctx.loader !== undefined ? hostImport(ctx, '@deepseek-ai/dsh-scope') : undefined;
+  ctx.effect(() => ctx.on('agent/created', async (payload) => {
+    if (!await inPresetScope(ctx, payload?.agent, scopeModule)) return;
+    await selectInitialModel(ctx, payload.agent);
+  }), 'omds-subagent-roles: agent/created');
   ctx.effect(() => ctx.on('agent/request', async (payload, next) => {
-    if (scopeModule) {
-      const scope = await scopeModule;
-      const owner = scope.scopeOf(ctx);
-      if (owner === undefined || !payload?.agent?.ctx || !scope.scopeChainOf(scope.scopeOf(payload.agent.ctx)).includes(owner)) return next();
-    }
+    if (!await inPresetScope(ctx, payload?.agent, scopeModule)) return next();
     const resolved = await next();
     const nextConfig = await requestConfig(ctx, payload, resolved);
-    return nextConfig === undefined ? resolved : nextConfig;
+    if (nextConfig === undefined) return resolved;
+    // DSH 0.3 forbids changing provider/model/reasoningEffort directly inside
+    // `agent/request` (preStep already locked them). Schedule the new choice via
+    // `agent.model.select()` for the next step and return the step-fixed
+    // route/effort alongside the updated temperature/maxTokens.
+    if (typeof payload?.agent?.model?.select === 'function' && isSubagent(payload.agent)) {
+      const selectionChanged = nextConfig.provider !== resolved?.provider
+        || nextConfig.model !== resolved?.model
+        || nextConfig.reasoningEffort !== resolved?.reasoningEffort;
+      if (selectionChanged) {
+        if (text(nextConfig.provider) && text(nextConfig.model)) {
+          try {
+            payload.agent.model.select({
+              provider: nextConfig.provider,
+              model: nextConfig.model,
+              ...(text(nextConfig.reasoningEffort) ? { reasoningEffort: nextConfig.reasoningEffort } : {}),
+            });
+          } catch {}
+        }
+        const kept = { ...nextConfig };
+        for (const key of ['provider', 'model', 'reasoningEffort']) {
+          if (resolved && Object.hasOwn(resolved, key) && resolved[key] !== undefined) {
+            kept[key] = resolved[key];
+          } else {
+            delete kept[key];
+          }
+        }
+        return kept;
+      }
+    }
+    return nextConfig;
   }, { global: true }), 'omds-subagent-roles: agent/request');
 }

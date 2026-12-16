@@ -58,7 +58,7 @@ const log = (...args) => console.log('[role-smoke]', ...args);
     // needs one even though this smoke mounts no bundle.
     fs.writeFileSync(path.join(temporary, 'package.json'), JSON.stringify({ name: 'omds-role-smoke', private: true }));
     const smokeHome = path.join(temporary, 'home'); fs.mkdirSync(smokeHome);
-    const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-role-smoke', startedBundles: [], bundles: [], overlays: [] };
+    const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-role-smoke', startedBundles: [], bundles: [], overlays: [], overlayPaths: [] };
     ctx = await boot('omds-role-smoke', configPath, [], (root) => { root.provide('profileContext', profileContext); }, pathToFileURL(anchor).href);
     log('booted');
 
@@ -81,7 +81,7 @@ const log = (...args) => console.log('[role-smoke]', ...args);
         text: assembly.sections.map((section) => String(section.text)).join('\n'),
         // 0.2.2 detaches tool declarations from the assembly waterfall; the
         // admitted set is carried on the assembly context instead.
-        tools: context.toolSet ? [...context.toolSet.view(context.scope).keys()] : assembly.tools ? assembly.tools.map((tool) => tool.name) : (context.agent?.ctx?.tools?.schemas?.(context.scope) ?? []).map((tool) => tool.name),
+        tools: context.toolStep ? context.toolStep.declarations.map((tool) => tool.name) : context.toolSet ? [...context.toolSet.view(context.scope).keys()] : assembly.tools ? assembly.tools.map((tool) => tool.name) : (context.agent?.ctx?.tools?.getAll?.(context.scope ?? context.agent) ?? context.agent?.ctx?.tools?.schemas?.(context.scope) ?? []).map((tool) => tool.name),
       });
       return next();
     });
@@ -100,7 +100,12 @@ const log = (...args) => console.log('[role-smoke]', ...args);
       // 0.2.2 fixes the model selection before prompt assembly; give the
       // fixture a route so the child inherits one through the parent header.
       parent.options = { ...parent.options, provider: 'fixture', model: 'fixture-model' };
-      await c.systemPrompt.assemble({ agent: parent, scope: parent });
+      parent.model?.select?.({ provider: 'fixture', model: 'fixture-model' });
+      await c.systemPrompt.assemble({
+        agent: parent,
+        scope: parent,
+        ...(typeof parent.model?.current === 'function' ? { modelSelection: parent.model.current() } : {}),
+      });
       const receipt = await (typeof c.subagents.startActivation === 'function'
         ? c.subagents.startActivation(activationSpec({ provider: 'spawn', label: 'oracle · smoke', request: { prompt: [{ type: 'text', text: 'smoke' }], parent, maxDepth: 1 }, signal: new AbortController().signal, delivery: 'parent' }))
         : c.subagents.startContinuable({ provider: 'spawn', label: 'oracle · smoke', request: { prompt: [{ type: 'text', text: 'smoke' }], parent, maxDepth: 1 }, signal: new AbortController().signal }));
@@ -128,7 +133,7 @@ const log = (...args) => console.log('[role-smoke]', ...args);
       assert.ok(parentAssembly, 'the parent assembled a prompt');
       assert.match(childAssembly.text, /You are Oracle/, 'role persona reaches the child prompt');
       assert.doesNotMatch(parentAssembly.text, /You are Oracle/, 'role persona does not leak to the parent');
-      assert.ok(!childAssembly.tools.includes('edit') && !childAssembly.tools.includes('write'),
+      assert.ok(!childAssembly.tools.includes('edit') && !childAssembly.tools.includes('apply_patch') && !childAssembly.tools.includes('write'),
         'restricted roles lose write tools: ' + JSON.stringify(childAssembly.tools));
       assert.ok(parentAssembly.tools.includes('edit') && parentAssembly.tools.includes('write'),
         'parent tool surface is unchanged');

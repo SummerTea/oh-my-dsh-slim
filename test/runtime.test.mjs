@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hostImport } from '../npm-package/preset/bridge.js';
 import { compareSemver } from '../npm-package/lib/host-version.js';
 import { patchedContext, roleIdForAgent, stockConfig, fitFilterToKnown } from '../npm-package/preset/roles.js';
+import { fitRoleRestriction } from '../npm-package/preset/role-composition.js';
 import { apply as applyRoleRequests } from '../npm-package/preset/subagent-roles.js';
 import { apply as applyEarlyClose } from '../npm-package/preset/early-close-context.js';
 
@@ -66,6 +67,24 @@ test('packaged host anchor wins over a profile loader context, but explicit bare
   }
 });
 
+test('macOS uppercase Resources/app.asar anchor resolves case-insensitively while preserving casing', async () => {
+  const originalEntry = process.argv[1];
+  const macPackagedRoot = resolve('fixture-mac-packaged-host/Contents/Resources/app.asar');
+  const expectedBase = pathToFileURL(join(macPackagedRoot, 'dsh/node_modules/x/y.js')).href;
+  const calls = [];
+  const ctx = { loader: { ctx: { baseUrl: 'file:///profile/node_modules/entry.js' }, internal: {
+    import: async (...args) => { calls.push(args); return { host: true }; },
+  } } };
+  try {
+    process.argv[1] = join(macPackagedRoot, 'dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js');
+    const { hostImport: macPackagedImport } = await import('../npm-package/preset/bridge.js?mac-asar-casing-regression');
+    assert.deepEqual(await macPackagedImport(ctx, 'host-package'), { host: true });
+    assert.deepEqual(calls[0], ['host-package', expectedBase, {}]);
+  } finally {
+    process.argv[1] = originalEntry;
+  }
+});
+
 test('rc.2 own events identify a cold-resumed fork, not its parent role', () => {
   const descriptor = role => ({ type: 'subagent/descriptor', data: { persona: 'oh-my-dsh-slim-role:' + role + '.' } });
   const events = [descriptor('oracle'), descriptor('fixer')];
@@ -75,7 +94,7 @@ test('rc.2 own events identify a cold-resumed fork, not its parent role', () => 
 
 test('unknown delegated role preserves effort and fills upstream temperature', async () => {
   let listener;
-  applyRoleRequests({ effect: callback => callback(), on: (_, fn) => { listener = fn; }, get: () => undefined });
+  applyRoleRequests({ effect: callback => callback(), on: (event, fn) => { if (event === 'agent/request') listener = fn; }, get: () => undefined });
   const resolved = { provider: 'p', model: 'm', reasoningEffort: 'high' };
   const output = await listener({ agent: { session: { header: { origin: 'subagent' }, ownEvents: () => [] } } }, async () => resolved);
   assert.deepEqual(output, { ...resolved, temperature: 0.1 });
@@ -84,7 +103,7 @@ test('unknown delegated role preserves effort and fills upstream temperature', a
 test('metadata lookup failure retains upstream fail-open effort validation', async () => {
   let listener;
   const abort = Object.assign(new Error('cancelled'), { name: 'AbortError' });
-  applyRoleRequests({ effect: callback => callback(), on: (_, fn) => { listener = fn; },
+  applyRoleRequests({ effect: callback => callback(), on: (event, fn) => { if (event === 'agent/request') listener = fn; },
     get: () => ({ resolveModelInfo: async () => { throw abort; } }) });
   const output = await listener({ agent: { session: { header: { origin: 'subagent' },
     ownEvents: () => [{ type: 'subagent/descriptor', data: { persona: 'oh-my-dsh-slim-role:oracle.' } }] } } },
@@ -113,16 +132,23 @@ function stockApply() {
   const url = pathToFileURL(referenceFile('dsh-tool-subagent'));
   const source = readFileSync(url, 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export \{.*\};?\s*$/m, '');
   const schema = new Proxy(() => schema, { get: () => schema, apply: () => schema });
-  return new Function('z', 'z$1', 'scopeOf', 'scopeChainOf', 'defineTool', 'SessionSeq', 'assertSubagentMaxDepth', 'parentAgentOptionsForDelegation', 'settleRun', 'ReasoningEffortId', source + '\nreturn apply;')(
+  class HostError extends Error {}
+  return new Function(
+    'z', 'z$1', 'scopeOf', 'scopeChainOf', 'defineTool', 'SessionSeq', 'assertSubagentMaxDepth',
+    'parentAgentOptionsForDelegation', 'settleRun', 'ReasoningEffortId',
+    'ToolArgsError', 'ToolContextUnavailableError', 'SubagentError', 'delegationDepthOf', 'brandString',
+    source + '\nreturn apply;',
+  )(
     schema, schema, ctx => ctx.scope, scope => scope ? [scope] : [], value => value, value => value,
     () => {}, agent => agent.options, async value => value, value => value,
+    HostError, HostError, HostError, agent => agent?.delegationDepth ?? 0, value => value,
   );
 }
 
 for (const scoped of [false, true]) test(`actual stock registration keeps role description through ${scoped ? 'agent inject' : 'direct'} scope`, { skip: skipStock }, async () => {
   const tools = [];
   const callbacks = new Map();
-  const provider = { name: 'in-process', capabilities: { depthLimit: true, agentOptions: true }, prepareContinuable() {} };
+  const provider = { name: 'in-process', capabilities: { depthLimit: true, agentOptions: true }, continuable: true, prepareContinuable() {} };
   const compositionScope = {};
   const runtime = { register: definition => { tools.push(definition); return () => {}; }, get: () => tools[0] };
   const candidate = { id: childId, session: { firstLiveSeq: 1, header: {} } };
@@ -187,8 +213,11 @@ for (const scoped of [false, true]) test(`actual stock registration keeps role d
   if (scoped) {
     // 0.2.2-rc.2 replaced "Supply provider and model together." with the
     // child-defaults sentence; both are the route contract this test guards.
-    assert.match(tool.description, modelSelectionKey === 'modelSelection'
-      ? /Supply `provider` and `model` together|Omit `provider`, `model`, and `reasoning_effort`/
+    const modelHint = tool.parameters?.provider?.description
+      ? `${tool.description}\n${tool.parameters.provider.description}`
+      : tool.description;
+    assert.match(modelHint, modelSelectionKey === 'modelSelection'
+      ? /Supply `provider` and `model` together|Omit `provider`, `model`, and `reasoning_effort`|Set it with `model` only when the task requires a specific model/
       : /Child LLM selection/);
     // 0.2.2 registers the delegation tool once through ctx.effect and lets the
     // tool framework scope it per agent; the per-agent re-registration
@@ -203,30 +232,55 @@ for (const scoped of [false, true]) test(`actual stock registration keeps role d
 
 test('actual ToolRuntime restrict accepts a normalized role filter and preserves empty allow', { skip: referenceSkip('dsh-tools') }, async () => {
   const source = readFileSync(referenceFile('dsh-tools'), 'utf8');
-  const method = (name, end) => source.slice(source.indexOf(`\n\t${name}(`), source.indexOf(end, source.indexOf(`\n\t${name}(`)));
-  // Execute the actual bundled ToolRuntime methods with only layer storage seams.
-  const view = new Function(`return { ${method('view', '\n\t/**')} }.view;`)();
-  const restrict = new Function('scopeOf', `return { ${method('restrict', '\n\t/**')} }.restrict;`)(ctx => ctx.scope);
-  const scope = {};
-  const entries = new Map(['read', 'write', 'edit'].map(name => [name, {}]));
-  const restrictions = [];
-  const own = { tools: new Map(), admits: () => true };
-  const runtime = { ctx: { scope }, view, restrict, modeFor: () => 'native', layers: {
-    global: { tools: entries }, chainLayers: () => [own], peek: () => own,
-    effect: (ctx, callback) => callback({ restrictions: { append: filter => restrictions.push(filter) } }),
-  } };
-  assert.equal(runtime.restrictableNames, undefined);
-  assert.throws(() => runtime.restrict({ deny: ['skill'] }), /unknown global tool/);
-  // role-composition normalizes against the child's restrictableNames before
-  // calling restrict; unknown names are dropped, never forwarded.
-  const filter = fitFilterToKnown({ allow: ['read', 'skill'], deny: ['write', 'skill'] }, runtime.view(scope).restrictableNames);
-  assert.deepEqual(filter, { allow: ['read'], deny: ['write'] });
-  runtime.restrict(filter);
-  assert.deepEqual([...restrictions[0].allow], ['read']);
-  assert.deepEqual([...restrictions[0].deny], ['write']);
-  // Empty allow remains deny-all, never widened.
-  runtime.restrict({ allow: [] });
-  assert.equal(restrictions[1].allow.size, 0);
+  const method = (name, end, from = 0) => {
+    const start = source.indexOf(`\n\t${name}(`, from);
+    return source.slice(start, source.indexOf(end, start));
+  };
+  const serviceStart = source.indexOf('var ToolsService = class');
+  if (source.includes('\n\tview(')) {
+    const view = new Function(`return { ${method('view', '\n\t/**')} }.view;`)();
+    const restrict = new Function('scopeOf', `return { ${method('restrict', '\n\t/**')} }.restrict;`)(ctx => ctx.scope);
+    const scope = {};
+    const entries = new Map(['read', 'write', 'edit'].map(name => [name, {}]));
+    const restrictions = [];
+    const own = { tools: new Map(), admits: () => true };
+    const runtime = { ctx: { scope }, view, restrict, modeFor: () => 'native', layers: {
+      global: { tools: entries }, chainLayers: () => [own], peek: () => own,
+      effect: (ctx, callback) => callback({ restrictions: { append: filter => restrictions.push(filter) } }),
+    } };
+    assert.equal(runtime.restrictableNames, undefined);
+    assert.throws(() => runtime.restrict({ deny: ['skill'] }), /unknown global tool/);
+    const filter = fitFilterToKnown({ allow: ['read', 'skill'], deny: ['write', 'skill'] }, runtime.view(scope).restrictableNames);
+    assert.deepEqual(filter, { allow: ['read'], deny: ['write'] });
+    runtime.restrict(filter);
+    assert.deepEqual([...restrictions[0].allow], ['read']);
+    assert.deepEqual([...restrictions[0].deny], ['write']);
+    runtime.restrict({ allow: [] });
+    assert.equal(restrictions[1].allow.size, 0);
+  } else {
+    const read = new Function(`return { ${method('read', '\n\t/**', serviceStart)} }.read;`)();
+    const names = new Function(`return { ${method('names', '\n\t/**', serviceStart)} }.names;`)();
+    const restrict = new Function('scopeOf', 'RUN_CODE_NAME', `return { ${method('restrict', '\n\t/**', serviceStart)} }.restrict;`)(
+      ctx => ctx.scope, 'run_code',
+    );
+    const scope = {};
+    const restrictions = [];
+    const globalLayer = { names: () => ['read', 'write', 'edit'] };
+    const own = { names: () => [], admits: () => true };
+    const runtime = { ctx: { scope }, read, names, restrict, viewing: false, layers: {
+      global: globalLayer, chainLayers: () => [own], peek: () => own,
+      effect: (ctx, callback) => callback({ restrictions: { append: filter => restrictions.push(filter) } }),
+    } };
+    assert.throws(() => runtime.restrict({ allow: ['skill'] }), /unknown inherited tool/);
+    assert.throws(() => runtime.restrict({ deny: ['run_code'] }), /reserved PTC program entry/);
+    const filter = fitRoleRestriction({ allow: ['read', 'skill', 'run_code'], deny: ['write', 'apply_patch'] }, runtime, { ctx: { scope } }, ctx => ctx.scope);
+    assert.deepEqual(filter, { allow: ['read'], deny: ['write', 'apply_patch'] });
+    runtime.restrict(filter);
+    assert.deepEqual([...restrictions[0].allow], ['read']);
+    assert.deepEqual([...restrictions[0].deny], ['write', 'apply_patch']);
+    runtime.restrict({ allow: [] });
+    assert.equal(restrictions[1].allow.size, 0);
+  }
 });
 
 test('actual Cordis inject retains scoped service receiver and disposes registrations', { skip: skipCordis }, async () => {

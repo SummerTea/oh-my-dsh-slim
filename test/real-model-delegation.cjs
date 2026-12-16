@@ -114,7 +114,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({
     fs.mkdirSync(smokeHome);
     const profileContext = {
       home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'),
-      installAnchor: anchor, name: 'omds-real-model-smoke', startedBundles: [], bundles: [], overlays: [],
+      installAnchor: anchor, name: 'omds-real-model-smoke', startedBundles: [], bundles: [], overlays: [], overlayPaths: [],
     };
     ctx = await boot('omds-real-model-smoke', configPath, [], (root) => { root.provide('profileContext', profileContext); }, pathToFileURL(anchor).href);
     log('booted');
@@ -138,9 +138,11 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({
         assemblies.set(id, {
           isChild: (context.agent?.session?.ownEvents?.() ?? []).some((event) => event.type === 'subagent/descriptor'),
           text: assembly.sections.map((section) => String(section.text)).join('\n'),
-          tools: context.toolSet
-            ? [...context.toolSet.view(context.scope).keys()]
-            : (assembly.tools ? assembly.tools.map((tool) => tool.name) : (context.agent?.ctx?.tools?.schemas?.(context.scope) ?? []).map((tool) => tool.name)),
+          tools: context.toolStep
+            ? context.toolStep.declarations.map((tool) => tool.name)
+            : context.toolSet
+              ? [...context.toolSet.view(context.scope).keys()]
+              : (assembly.tools ? assembly.tools.map((tool) => tool.name) : (context.agent?.ctx?.tools?.schemas?.(context.scope) ?? []).map((tool) => tool.name)),
         });
       }
       return next();
@@ -178,6 +180,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({
           const scope = await hostImport('@deepseek-ai/dsh-scope');
           const parent = (await c.agents.create({ sessionId: 'real-model-root-' + randomUUID(), meta: { cwd: process.cwd() } })).agent;
           parent.options = { ...parent.options, provider: PROVIDER, model: MODEL };
+          parent.model?.select?.({ provider: PROVIDER, model: MODEL });
 
           const call = async (toolName, description, prompt) => {
             const tool = c.tools.get(toolName, scope.scopeOf(parent.ctx));
@@ -210,7 +213,7 @@ fs.writeFileSync(CONFIG_PATH, JSON.stringify({
           assert.match(childAssembly.text, /You are a fast generic execution agent for routine mechanical command work/, 'the fast-generic persona reached the child');
           const shellTool = process.platform === 'win32' ? 'pwsh' : 'bash';
           for (const name of ['read', 'glob', 'grep', shellTool]) assert.ok(childAssembly.tools.includes(name), 'fast-generic keeps ' + name);
-          for (const name of ['edit', 'write', 'skill', 'subagent', 'subagent_fork', 'subagent_fast_generic', 'workflow']) {
+          for (const name of ['edit', 'apply_patch', 'write', 'skill', 'subagent', 'subagent_fork', 'subagent_fast_generic', 'workflow']) {
             assert.ok(!childAssembly.tools.includes(name), 'fast-generic must not have ' + name + ': ' + JSON.stringify(childAssembly.tools));
           }
 

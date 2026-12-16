@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.1 · DSH 0.2 compatibility line**
+**oh-my-dsh-slim · 0.9.2 · DSH 0.2 / 0.3 compatibility line**
 
 A port of [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)'s specialist
 subagent delegation for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH):
@@ -8,12 +8,12 @@ an orchestrator plus five enabled specialist roles, delivered as a **declarative
 preset**. It mounts from the plugin bundle; it is not a standalone application or a preset
 directory to copy.
 
-> **Host range: `>=0.2.0-rc.2 <0.3.0-0`; tested hosts: DSH 0.2.0-rc.2, 0.2.1-rc.2, 0.2.1-rc.3, 0.2.1-rc.5, 0.2.2-rc.1 and 0.2.2-rc.4 (full zero-model matrix). DSH 0.2.2-rc.3 was additionally exercised on the official desktop with three live delegations.** The gate is
-> a per-core allowlist: 0.2.0, 0.2.1 and 0.2.2 prereleases, stable releases and later patches are admitted;
-> prereleases of a higher patch or minor core (for example `0.2.3-rc.1`) are refused until a release
-> admits them. Upgrade policy: retain compatibility within the 0.2 line while the required APIs
+> **Host range: `>=0.2.0-rc.2 <0.4.0-0`; tested hosts: DSH 0.2.0-rc.2, 0.2.1-rc.2, 0.2.1-rc.3, 0.2.1-rc.5, 0.2.2-rc.1, 0.2.2-rc.4 (full zero-model matrix), and 0.3.0-rc.2 (unit suite + all 6 zero-model installed-host smokes). DSH 0.2.2-rc.3 was additionally exercised on the official desktop with three live delegations.** The gate is
+> a per-core allowlist: 0.2.0, 0.2.1, 0.2.2 and 0.3.0 prereleases, stable releases and later patches are admitted;
+> prereleases of an unverified patch or minor core (for example `0.2.3-rc.1` or `0.3.1-rc.1`) are refused until a release
+> admits them. Upgrade policy: retain compatibility within the 0.2 / 0.3 lines while the required APIs
 > remain available; verify new host releases before claiming support.
-> The 0.3 line requires a separate review.
+> The 0.4 line requires a separate review.
 > **DSH ≤0.1.5: stay on `oh-my-dsh-slim@0.5.3`.** Hosts between that line and rc.2 must upgrade DSH.
 > 0.6.1 passed 101 automated tests, six base-composition installed-host smoke sentinels, and the five
 > web-composition transport sentinels; the web smoke was independently reproduced on a plain npm/CLI
@@ -24,6 +24,15 @@ directory to copy.
 Persona text is adapted from oh-my-opencode-slim (MIT © 2025 alvinunreal), with attribution
 retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
 
+> **0.9.2 (2026-12-15): DSH 0.3.0-rc.2 compatibility (retaining 0.2 support).** Widens `engines.dsh` and peer
+> dependencies to `>=0.2.0-rc.2 <0.4.0-0` (admitting `0.3.0` prereleases alongside `0.2.x`), adds `apply_patch`
+> to read-only role denials and tool validation, adapts role restrictions and prompt ads to 0.3 `ToolsService` root
+> registries, selects/updates child routes through `AgentModel` (`agent.model.select()`), moves the client card's
+> model picker to `remote.models.catalog()` with 0.2 fallback, and matches macOS `Contents/Resources/app.asar/` anchors
+> case-insensitively (`hostBaseUrl()`). Verified on `@deepseek-ai/dsh@0.3.0-rc.2` (Node 24.22.3): T0 with host-row audit,
+> 168/168 tests (`0` skipped with reference host), all 6 zero-model installed-host smokes on npm CLI, plus real macOS
+> `DeepSeek Harness.app` ASAR install (`dsh plugin add` checkout + packed tarball), 5 ASAR smokes, and desktop preset boot.
+>
 > **0.9.1 (2026-12-11): prompt fidelity tightened to upstream v3.0.9.** Removed pre-v3.0.9 `File Operations Rules`
 > bloat, static `<Agents>` duplication, stale foreground/UUID wording, and hardcoded role tool catalogs;
 > kept only minimal DSH platform adaptations. `role-wording.js` now tracks the DSH 0.2.2-rc.2+ `name`
@@ -172,7 +181,7 @@ reads a finished child's final message without waking it or consuming another mo
 The desktop App exclusively manages its `desktop` profile. Install/update/remove through its plugin manager, **not** `dsh plugin --profile desktop`. Enter this pinned package spec:
 
 ```text
-oh-my-dsh-slim@0.9.1
+oh-my-dsh-slim@0.9.2
 ```
 
 Install by exact version from the release notes rather than a moving tag, and never substitute a
@@ -182,7 +191,7 @@ source and release tags: [SummerTea/oh-my-dsh-slim](https://github.com/SummerTea
 The CLI commands below apply only to non-desktop-managed profiles:
 
 ```bash
-dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.1
+dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.2
 ```
 
 For a local checkout instead, install the repository root — its export map serves the same modules

@@ -51,7 +51,7 @@ const hostImport = name => import(pathToFileURL(requireHost.resolve(name)).href)
   fs.writeFileSync(path.join(fixtureBundle, 'cordis.patch.yml'), yaml.dump(patches));
   fs.writeFileSync(path.join(temporary, 'package.json'), JSON.stringify({ name: 'omds-native-smoke', private: true, dsh: { profile: { bundles: ['omds-smoke-bundle'] } } }));
   const smokeHome = path.join(temporary, 'home'); fs.mkdirSync(smokeHome);
-  const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-native-smoke', startedBundles: [], bundles: ['omds-smoke-bundle'], overlays: [] };
+  const profileContext = { home: smokeHome, dir: temporary, patchPath: path.join(temporary, 'cordis.patch.yml'), installAnchor: anchor, name: 'omds-native-smoke', startedBundles: [], bundles: ['omds-smoke-bundle'], overlays: [], overlayPaths: [] };
   ctx = await boot('omds-native-smoke', configPath, patches, root => { root.provide('profileContext', profileContext); }, pathToFileURL(anchor).href);
   const versionModule = await import(pathToFileURL(path.join(packageDir, 'lib/host-version.js')).href);
    // Parameterized on purpose: the same smoke runs against every installed host
@@ -124,6 +124,7 @@ const hostImport = name => import(pathToFileURL(requireHost.resolve(name)).href)
    // selected model before the first assembly, and the host's `{{model}}`
    // provider reads exactly this field.
    promptAgent.options = { ...promptAgent.options, provider: 'smoke-provider', model: 'smoke-model' };
+   promptAgent.model?.select?.({ provider: 'smoke-provider', model: 'smoke-model' });
    await promptAgent.ctx.plugin({
      name: 'prompt-render-smoke',
      inject: ['systemPrompt'],
@@ -136,7 +137,11 @@ const hostImport = name => import(pathToFileURL(requireHost.resolve(name)).href)
      },
    });
    const promptSystem = ctx.get('systemPrompt');
-   const assembly = await promptSystem.assemble({ agent: promptAgent, scope: scope.scopeOf(promptAgent.ctx) });
+   const assembly = await promptSystem.assemble({
+     agent: promptAgent,
+     scope: scope.scopeOf(promptAgent.ctx),
+     ...(typeof promptAgent.model?.current === 'function' ? { modelSelection: promptAgent.model.current() } : {}),
+   });
    const personaSection = assembly.sections.find(section => section.name === 'deployment:persona-prefix');
    assert.ok(personaSection, 'the persona section is registered on the agent scope');
    const rendered = promptModule.renderPrompt({ sections: [personaSection], variables: assembly.variables, contexts: [] });
@@ -157,7 +162,7 @@ const hostImport = name => import(pathToFileURL(requireHost.resolve(name)).href)
   const scopeProfiles = { a: { roles: { oracle: { temperature: 0.2, effort: 'none' } } }, b: { roles: { oracle: { temperature: 0.8, effort: 'none' } } } };
   const handlers = [];
   const makeHook = scoped => ({ loader: ctx.get('loader'), get: key => key === 'omdsProfiles' ? { read: id => scopeProfiles[id] } : ctx.get(key),
-    effect: callback => callback(), on: (event, handler) => { handlers.push(handler); return () => {}; },
+    effect: callback => callback(), on: (event, handler) => { if (event === 'agent/request') handlers.push(handler); return () => {}; },
     ...{} });
   // Keep the genuine host scope tag by extending the real Cordis context;
   // only event collection/config channel are supplied as an injectable fixture.
@@ -176,20 +181,33 @@ const hostImport = name => import(pathToFileURL(requireHost.resolve(name)).href)
    // normalizes a role filter against restrictableNames before calling
    // restrict(), which rejects unknown names outright.
    const roles = await import(pathToFileURL(path.join(packageDir, 'preset/roles.js')).href);
+   const roleComposition = await import(pathToFileURL(path.join(packageDir, 'preset/role-composition.js')).href);
    const parentScope = scope.createScope(ctx, Symbol('filter-parent'));
    const serviceTools = parentScope.ctx.get('tools');
-   assert.equal(typeof serviceTools.view, 'function');
-   assert.equal(serviceTools.restrictableNames, undefined);
-   const known = serviceTools.view(scope.scopeOf(parentScope.ctx)).restrictableNames;
-   const valid = [...known].find(name => name !== 'run_code');
-   assert.ok(valid, 'installed runtime has no restrictable tools');
    const missing = '__omds_missing_global_tool__';
-   assert.ok(!known.has(missing));
-   const filter = roles.fitFilterToKnown({ allow: [valid, missing], deny: [missing] }, known);
-   assert.deepEqual(filter, { allow: [valid], deny: [] });
-   const disposeFilter = serviceTools.restrict(filter);
-   assert.equal(typeof disposeFilter, 'function');
-   disposeFilter();
+   if (typeof serviceTools.view === 'function') {
+     assert.equal(serviceTools.restrictableNames, undefined);
+     const known = serviceTools.view(scope.scopeOf(parentScope.ctx)).restrictableNames;
+     const valid = [...known].find(name => name !== 'run_code');
+     assert.ok(valid, 'installed runtime has no restrictable tools');
+     assert.ok(!known.has(missing));
+     const filter = roles.fitFilterToKnown({ allow: [valid, missing], deny: [missing] }, known);
+     assert.deepEqual(filter, { allow: [valid], deny: [] });
+     const disposeFilter = serviceTools.restrict(filter);
+     assert.equal(typeof disposeFilter, 'function');
+     disposeFilter();
+   } else {
+     assert.equal(typeof serviceTools.names, 'function');
+     const known = serviceTools.names(scope.scopeOf(parentScope.ctx)).restrictable;
+     const valid = [...known].find(name => name !== 'run_code');
+     assert.ok(valid, 'installed runtime has no restrictable tools');
+     assert.ok(!known.has(missing));
+     const filter = roleComposition.fitRoleRestriction({ allow: [valid, missing], deny: [missing] }, serviceTools, { ctx: parentScope.ctx }, scope);
+     assert.deepEqual(filter, { allow: [valid], deny: [missing] });
+     const disposeFilter = serviceTools.restrict(filter);
+     assert.equal(typeof disposeFilter, 'function');
+     disposeFilter();
+   }
    await parentScope.dispose();
    console.log('NATIVE_TOOL_FILTER_START_PASS');
  } finally {

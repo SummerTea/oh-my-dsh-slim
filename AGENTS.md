@@ -49,10 +49,10 @@ node --expose-internals test/host-smoke.cjs               # also role-compositio
 
 ## Host-version gate
 
-`engines.dsh` is `>=0.2.0-rc.2 <0.3.0-0`; the runtime gate lives in `npm-package/lib/host-version.js`.
+`engines.dsh` is `>=0.2.0-rc.2 <0.4.0-0`; the runtime gate lives in `npm-package/lib/host-version.js`.
 Prerelease admission is a **per-core allowlist** (`ADMITTED_PRERELEASE_CORES`), not npm's implicit rule.
-A new higher-prerelease core (e.g. `0.2.3-rc.1`) is refused until a release adds its core after
-verification; record tested builds in `VERIFIED_HOST_VERSIONS`. The 0.3 line is a separate review.
+A new higher-prerelease core (e.g. `0.3.1-rc.1`) is refused until a release adds its core after
+verification; record tested builds in `VERIFIED_HOST_VERSIONS`. The 0.4 line is a separate review.
 
 ## Hard-won constraints (don't regress)
 
@@ -77,5 +77,5 @@ verification; record tested builds in `VERIFIED_HOST_VERSIONS`. The 0.3 line is 
 Read-only dependency source repositories are available under
 `.slim/clonedeps/repos/` for inspection. Do not edit these clones.
 
-- `.slim/clonedeps/repos/deepseek-ai__deepseek-harness/` — `deepseek-ai/deepseek-harness` at `dsh-v0.2.2-rc.5`; core host source used by this project.
+- `.slim/clonedeps/repos/deepseek-ai__deepseek-harness/` — `deepseek-ai/deepseek-harness` at `dsh-v0.3.0-rc.2`; core host source used by this project.
 - `.slim/clonedeps/repos/alvinunreal__oh-my-opencode-slim/` — `alvinunreal/oh-my-opencode-slim` at `v3.0.9`; upstream agent/skill/workflow reference.

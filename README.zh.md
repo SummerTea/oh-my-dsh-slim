@@ -1,16 +1,16 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.1 · DSH 0.2 兼容版本线**
+**oh-my-dsh-slim · 0.9.2 · DSH 0.2 / 0.3 兼容版本线**
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）中适配
 [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim) 的角色委派体系：
 **orchestrator + 5 个启用的专职角色**，交付为从插件组合包挂载的**声明式原生 agent 预设**，
 不是独立应用，也不需要手工复制预设目录。
 
-> **宿主范围：`>=0.2.0-rc.2 <0.3.0-0`；实测宿主：DSH 0.2.0-rc.2、0.2.1-rc.2、0.2.1-rc.3、0.2.1-rc.5、0.2.2-rc.1 与 0.2.2-rc.4（完整零模型矩阵）。DSH 0.2.2-rc.3 另在官方桌面以 3 路真实委派验证。**
-> 门禁是 per-core 白名单：0.2.0、0.2.1 与 0.2.2 的预发布/稳定/后续补丁放行；更高 minor 或更高补丁的
-> 预发布 core（例如 `0.2.3-rc.1`）会被拒绝，直到有版本明确放行。
-> 升级策略：所需 API 不变时维持 0.2 版本线兼容，验证新宿主后才宣称实测支持；0.3 版本线另行审查。
+> **宿主范围：`>=0.2.0-rc.2 <0.4.0-0`；实测宿主：DSH 0.2.0-rc.2、0.2.1-rc.2、0.2.1-rc.3、0.2.1-rc.5、0.2.2-rc.1、0.2.2-rc.4（完整零模型矩阵）与 0.3.0-rc.2（完整单元测试与全部 6 路零模型已安装宿主 smoke）。DSH 0.2.2-rc.3 另在官方桌面以 3 路真实委派验证。**
+> 门禁是 per-core 白名单：0.2.0、0.2.1、0.2.2 与 0.3.0 的预发布/稳定/后续补丁放行；未经验证的
+> 补丁或次版本预发布 core（例如 `0.2.3-rc.1`、`0.3.1-rc.1`）会被拒绝，直到有版本明确放行。
+> 升级策略：所需 API 不变时维持 0.2 / 0.3 版本线兼容，验证新宿主后才宣称实测支持；0.4 版本线另行审查。
 > **DSH ≤0.1.5 请继续使用 `oh-my-dsh-slim@0.5.3`。** 中间版本需要升级 DSH。
 > 0.6.1 已通过 101 项自动测试、六项隔离已安装宿主基础组合 smoke，以及 web 组合传输层五项哨兵
 > （web smoke 已在普通 npm/CLI 宿主上独立复现）。用户接受中文待办网页的桌面委派复测为成功；
@@ -19,6 +19,15 @@
 Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署名。
 见 [LICENSE](./LICENSE)。English version: [README.md](./README.md)。
 
+> **0.9.2（2026-12-15）：适配 DSH 0.3.0-rc.2（保持 0.2 线兼容）。** 将 `engines.dsh` 与所有可选 peer 依赖
+> 放宽至 `>=0.2.0-rc.2 <0.4.0-0`（在 `0.2.x` 基础上放行 `0.3.0` 预发布）；将新增的 `apply_patch` 纳入只读角色
+> 默认禁用与工具校验白名单；适配 0.3 `ToolsService` root registry、权限裁剪与广告词缺省守卫；子代理路由改为在
+> `agent/created` 与 `agent/request` 通过 `AgentModel`（`agent.model.select()`）设置并支持跨模型切换；设置页模型
+> 选择器优先使用 `remote.models.catalog()` 并保留 0.2 降级回退，并修复 macOS 打包宿主 `Contents/Resources/app.asar/`
+> 路径大小写匹配问题（`hostBaseUrl()`）。已在 `@deepseek-ai/dsh@0.3.0-rc.2`（Node 24.22.3）验证通过：
+> T0（含 host-row audit）、168 项测试全绿（指定参考宿主时 `0` skipped）、npm 宿主全部 6 路零模型 smoke，
+> 以及本机 `DeepSeek Harness.app` ASAR 实装验证（`dsh plugin add` 本地源码与打包 `.tgz`、5 路 ASAR smoke 与桌面 preset 实配置启动）。
+>
 > **0.9.1（2026-12-11）：收紧角色提示词至上游 v3.0.9 还原度。** 清理迁移残留的旧版 `File Operations Rules`、
 > 静态重复 `<Agents>` 目录、已过时的前台模式/UUID 描述及硬编码工具清单，仅保留必要的 DSH 平台适配。
 > `role-wording.js` 按 DSH 0.2.2-rc.2+ `name` 参数形状准确提示返回 agent name（兼容 0.2.0/0.2.1），
@@ -138,7 +147,7 @@ Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署�
 桌面 App 的 `desktop` profile **只能通过桌面插件管理器管理**，不能使用 `dsh plugin --profile desktop`。在管理器的安装入口填写固定版本：
 
 ```text
-oh-my-dsh-slim@0.9.1
+oh-my-dsh-slim@0.9.2
 ```
 
 请按发布说明中的明确版本安装，不要依赖浮动 tag，也不要替换为持续变动的开发分支。
@@ -148,7 +157,7 @@ oh-my-dsh-slim@0.9.1
 以下 CLI 命令仅适用于非桌面管理的 profile：
 
 ```bash
-dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.1
+dsh plugin --profile <profile> add oh-my-dsh-slim@0.9.2
 ```
 
 本地 checkout 也可——安装仓库根目录即可，其 export map 提供与发布包相同的模块：

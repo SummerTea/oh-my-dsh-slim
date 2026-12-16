@@ -58,6 +58,52 @@ function normalizeScopeModule(scopeOrFn) {
 }
 
 /**
+ * Shape a role's tool filter for the host's `ToolsService.restrict()` contract.
+ * DSH 0.2.x exposes `tools.view(scope).restrictableNames` and rejects any
+ * unoffered name in `allow` or `deny`. DSH 0.3+ drops `view()`: `deny`
+ * accepts any name except reserved `run_code` (so unoffered/dynamic tools stay
+ * denied), while `allow` must be filtered to inherited restrictable names
+ * (`tools.names(scope).restrictable`, or `tools.getAll()` on simpler mocks when
+ * not collapsed to `run_code`).
+ */
+export function fitRoleRestriction(filter, tools, agent, scopeOrFn) {
+  if (filter === undefined) return undefined;
+  const scopeModule = normalizeScopeModule(scopeOrFn);
+  const agentScope = scopeModule.scopeOf?.(agent?.ctx);
+  if (typeof tools?.view === 'function') {
+    const known = tools.view(agentScope)?.restrictableNames;
+    return fitFilterToKnown(filter, known);
+  }
+  let knownAllow;
+  if (filter.allow !== undefined) {
+    if (typeof tools?.names === 'function') {
+      const restrictable = tools.names(agentScope)?.restrictable;
+      if (restrictable !== undefined) knownAllow = new Set(restrictable);
+    } else if (typeof tools?.getAll === 'function') {
+      try {
+        const listed = tools.getAll(agent) ?? tools.getAll(agentScope) ?? [];
+        const names = new Set(listed.map((tool) => tool?.name).filter(Boolean));
+        if (!(names.size === 1 && names.has('run_code'))) knownAllow = names;
+      } catch (error) {
+        if (error?.code !== 'TOOL_REGISTRY_UNAVAILABLE') throw error;
+      }
+    }
+  }
+  const allow = filter.allow === undefined
+    ? undefined
+    : (knownAllow === undefined
+        ? filter.allow.filter((name) => name !== 'run_code')
+        : filter.allow.filter((name) => name !== 'run_code' && knownAllow.has(name)));
+  const deny = filter.deny === undefined
+    ? undefined
+    : filter.deny.filter((name) => name !== 'run_code');
+  return {
+    ...(allow === undefined ? {} : { allow }),
+    ...(deny === undefined ? {} : { deny }),
+  };
+}
+
+/**
  * Install role composition (and per-role skill filtering) on one agent.
  * Exported for tests and the smoke harness.
  * @param agent - the live agent (top-level orchestrator or delegated child).
@@ -83,9 +129,8 @@ export async function composeChild(agent, ctx, scopeOrFn) {
     if (orchSkills !== undefined) {
       if (!roleHasSkills(orchSkills)) {
         const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
-        const known = tools?.view?.(scopeModule.scopeOf?.(agent.ctx))?.restrictableNames;
-        const fitted = fitFilterToKnown({ deny: ['skill'] }, known);
-        if (fitted.deny.length > 0) tools.restrict(fitted);
+        const fitted = fitRoleRestriction({ deny: ['skill'] }, tools, agent, scopeModule);
+        if ((fitted?.deny?.length ?? 0) > 0) tools.restrict(fitted);
       }
       // Also shadows the `/name` gesture path, which ignores tool restrictions.
       installSkillFilter(agent, orchSkills, scopeModule);
@@ -126,10 +171,9 @@ export async function composeChild(agent, ctx, scopeOrFn) {
   installSkillFilter(agent, roleConfig.skills ?? [], scopeModule);
   if (filter === undefined) return 'ok';
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
-  const known = tools?.view?.(scopeModule.scopeOf?.(agent.ctx))?.restrictableNames;
   // No catch: this is the role's permission boundary. A host that cannot
   // enforce it must fail the delegation, not run the child unconstrained.
-  tools.restrict(fitFilterToKnown(filter, known));
+  tools.restrict(fitRoleRestriction(filter, tools, agent, scopeModule));
   return 'ok';
 }
 

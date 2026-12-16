@@ -37,7 +37,7 @@ import {
   resolveRole,
   ROLE_LABEL_SEPARATOR,
 } from '../npm-package/preset/roles.js';
-import { composeChild } from '../npm-package/preset/role-composition.js';
+import { composeChild, fitRoleRestriction } from '../npm-package/preset/role-composition.js';
 import { resetConfigForTests } from '../npm-package/preset/config.js';
 import { namedDefinition } from '../npm-package/lib/profile-registry.js';
 
@@ -679,6 +679,76 @@ test('roles effective filter and composeChild coordinate tool restrictions and s
       () => composeChild(unscopedOracle, unscopedPresetCtx, harness.scopeModule),
       /refusing to install role skill filter/,
     );
+  } finally {
+    if (prevEnv === undefined) delete process.env.OH_MY_DSH_SLIM_CONFIG;
+    else process.env.OH_MY_DSH_SLIM_CONFIG = prevEnv;
+    resetConfigForTests();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('composeChild and fitRoleRestriction enforce apply_patch deny and allow filtering on 0.3 tools surface', async () => {
+  const prevEnv = process.env.OH_MY_DSH_SLIM_CONFIG;
+  const tmpDir = mkdtempSync(join(tmpdir(), 'omds-compose-v03-'));
+  const harness = createScopedSkillHarness();
+  try {
+    const cfgPath = join(tmpDir, 'v03.json');
+    writeFileSync(cfgPath, JSON.stringify({
+      roles: {
+        fixer: { tools: ['read', 'grep', 'pwsh'], skills: ['*'] },
+      },
+    }));
+    process.env.OH_MY_DSH_SLIM_CONFIG = cfgPath;
+    resetConfigForTests();
+
+    const presetScope = harness.newScope(null);
+    const { ctx: presetCtx } = harness.makeCtx(presetScope);
+
+    const makeV03Agent = (roleId, restrictableNames) => {
+      const agentScope = harness.newScope(presetScope);
+      let restricted = null;
+      return {
+        restricted: () => restricted,
+        agent: {
+          ctx: {
+            __scope: agentScope,
+            get(name) {
+              if (name === 'skills') return harness.skillsService;
+              if (name === 'tools') return {
+                names: () => ({ restrictable: new Set(restrictableNames), known: new Set(restrictableNames) }),
+                getAll: () => restrictableNames.map(n => ({ name: n })),
+                restrict: (filter) => { restricted = filter; },
+              };
+              return undefined;
+            },
+            systemPrompt: { getSectionOrder: () => 10, section: () => {} },
+          },
+          session: {
+            header: { origin: 'subagent', delegationDepth: 1 },
+            ownEvents: () => [{ type: 'subagent/descriptor', data: { label: `${roleId} · task` } }],
+          },
+        },
+      };
+    };
+
+    const oracle = makeV03Agent('oracle', ['read', 'grep']);
+    assert.equal(await composeChild(oracle.agent, presetCtx, harness.scopeModule), 'ok');
+    assert.ok(oracle.restricted().deny.includes('edit'), '0.3 keeps unoffered edit in deny');
+    assert.ok(oracle.restricted().deny.includes('apply_patch'), '0.3 keeps unoffered apply_patch in deny');
+    assert.ok(oracle.restricted().deny.includes('write'), '0.3 keeps unoffered write in deny');
+
+    const fixer = makeV03Agent('fixer', ['read', 'grep', 'edit', 'apply_patch']);
+    assert.equal(await composeChild(fixer.agent, presetCtx, harness.scopeModule), 'ok');
+    assert.deepEqual(fixer.restricted().allow, ['read', 'grep']);
+    assert.ok(fixer.restricted().deny.includes('subagent'));
+
+    const direct = fitRoleRestriction(
+      { allow: ['read', 'nonexistent', 'run_code'], deny: ['write', 'apply_patch', 'run_code'] },
+      fixer.agent.ctx.get('tools'),
+      fixer.agent,
+      harness.scopeModule,
+    );
+    assert.deepEqual(direct, { allow: ['read'], deny: ['write', 'apply_patch'] });
   } finally {
     if (prevEnv === undefined) delete process.env.OH_MY_DSH_SLIM_CONFIG;
     else process.env.OH_MY_DSH_SLIM_CONFIG = prevEnv;
